@@ -1,0 +1,15 @@
+﻿.agents/skills.json
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.sqlite3
+.venv/
+__pycache__/
+*.pyc
+node_modules/
+dist/
+.pytest_cache/
+*.tsbuildinfo
+*.log

@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: mapa-mental-vivo-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install uv && uv sync --no-dev
+    startCommand: uv run alembic upgrade head && uv run uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: AUTO_SEED_DEMO
+        value: "true"
+      - key: RATE_LIMIT_ENABLED
+        value: "true"
+      - key: DEMO_CLEANUP_ENABLED
+        value: "true"
+      - key: DEMO_NOTE_TTL_HOURS
+        value: "24"
+      - key: GEMINI_EMBEDDING_MODEL
+        value: gemini-embedding-001
+      - key: GEMINI_GENERATION_MODEL
+        value: gemini-3.5-flash-lite
+      # Preencha no painel do Render (nunca commite valores reais):
+      - key: DATABASE_URL
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
