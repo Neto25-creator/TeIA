@@ -508,13 +508,13 @@ export function KnowledgeGraphCanvas({
 
       {/* Pill discreta quando há filtro de tema ativo */}
       {filters.themeFilter && (
-        <div className="pointer-events-auto absolute top-4 right-4 z-20">
+        <div className="pointer-events-auto absolute top-12 right-4 z-20 2xl:top-4">
           <button
             type="button"
             onClick={onClearThemeFilter}
-            className="press inline-flex items-center gap-1.5 rounded-full border border-border-strong bg-surface/90 px-3 py-1 font-mono text-caption text-foreground shadow-sm"
+            className="press inline-flex max-w-[260px] items-center gap-1.5 rounded-full border border-border-strong bg-surface/90 px-3 py-1 font-mono text-caption text-foreground shadow-sm"
           >
-            <span>Tema: {filters.themeFilter}</span>
+            <span className="truncate">Tema: {filters.themeFilter}</span>
             <span aria-hidden>×</span>
           </button>
         </div>
@@ -523,7 +523,7 @@ export function KnowledgeGraphCanvas({
       {/* Card flutuante de Aresta Selecionada — GlassCard live sobre o canvas (Plano 05 Seção 4A) */}
       {selectedEdge && (
         <div className="pointer-events-auto absolute top-4 left-4 z-20 w-[min(360px,calc(100%-32px))]">
-          <GlassCard live className="p-4">
+          <GlassCard live className="max-h-[calc(100dvh-210px)] overflow-y-auto p-4">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2">
                 <ConnectionTypeIndicator type={selectedEdge.type} />
@@ -535,18 +535,18 @@ export function KnowledgeGraphCanvas({
                 type="button"
                 aria-label="Fechar detalhes da conexão"
                 onClick={() => onSelectEdge(null)}
-                className="press inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                className="press inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted/60 hover:text-foreground"
               >
                 <HugeiconsIcon icon={Cancel01Icon} className="size-4" />
               </button>
             </div>
 
-            <p className="mt-2.5 text-body-sm font-medium text-foreground">
+            <p className="mt-2.5 break-words text-body-sm font-medium text-foreground">
               {selectedSourceNote?.title ?? selectedEdge.source_note_id}{' '}
               <span className="text-muted-foreground">↔</span>{' '}
               {selectedTargetNote?.title ?? selectedEdge.target_note_id}
             </p>
-            <p className="mt-1.5 text-caption text-muted-foreground">
+            <p className="mt-1.5 break-words text-caption text-muted-foreground">
               {selectedEdge.justification}
             </p>
 
@@ -588,7 +588,7 @@ export function KnowledgeGraphCanvas({
       )}
 
       {/* Dock flutuante inferior esquerdo — material="clear" refratando o grafo, linha única 48px */}
-      <div className="pointer-events-auto absolute bottom-4 left-4 z-20 flex flex-wrap items-center gap-2">
+      <div className="pointer-events-none absolute right-4 bottom-4 left-4 z-20 flex flex-wrap items-center gap-2 [&>*]:pointer-events-auto">
         <GlassButtonGroup
           size="lg"
           material="clear"

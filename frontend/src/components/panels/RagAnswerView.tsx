@@ -86,16 +86,16 @@ export function RagAnswerView({
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <form onSubmit={handleSubmit} className="flex flex-col gap-2.5">
-        <Field name="rag_question" className="flex flex-col gap-1.5">
+    <div className="flex min-w-0 flex-col gap-4">
+      <form onSubmit={handleSubmit} className="flex min-w-0 flex-col gap-2.5">
+        <Field name="rag_question" className="flex min-w-0 w-full flex-col gap-1.5">
           <FieldLabel className="text-body-sm font-medium text-foreground">
             Perguntar à própria memória
           </FieldLabel>
           <GlassInput
             size="md"
             material="tinted"
-            className="w-full bg-muted"
+            className="!w-full max-w-full bg-muted"
             placeholder="Ex.: O que eu já anotei sobre ORM?"
             value={questionInput}
             onValueChange={setQuestionInput}
@@ -156,9 +156,9 @@ export function RagAnswerView({
       )}
 
       {!loading && result && (
-        <div className="flex flex-col gap-4">
-          <div className="rounded-2xl border border-border bg-muted/45 p-4">
-            <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-col gap-4">
+          <div className="min-w-0 rounded-2xl border border-border bg-muted/45 p-4">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <span className="font-mono text-micro uppercase text-muted-foreground">
                 {result.found_context ? 'Síntese fundamentada' : 'Sem base suficiente'}
               </span>
@@ -166,16 +166,16 @@ export function RagAnswerView({
                 máx. {Math.round(result.max_similarity * 100)}%
               </span>
             </div>
-            <p className="whitespace-pre-wrap text-body-sm leading-relaxed text-foreground">
+            <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-body-sm leading-relaxed text-foreground">
               {result.answer}
             </p>
           </div>
 
           {(result.conflict_alerts.length > 0 || result.related_conflicts.length > 0) && (
-            <div className="rounded-2xl border border-kind-removed/35 bg-kind-removed/10 p-3.5">
-              <div className="mb-1.5 flex items-center justify-between gap-2">
+            <div className="min-w-0 rounded-2xl border border-kind-removed/35 bg-kind-removed/10 p-3.5">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 font-mono text-micro font-medium uppercase text-kind-removed">
-                  <HugeiconsIcon icon={Alert02Icon} className="size-3.5" />
+                  <HugeiconsIcon icon={Alert02Icon} className="size-3.5 shrink-0" />
                   <span>Contradição aberta relacionada</span>
                 </span>
                 <button
@@ -186,7 +186,7 @@ export function RagAnswerView({
                   Resolver
                 </button>
               </div>
-              <ul className="space-y-1.5 text-caption text-foreground">
+              <ul className="space-y-1.5 break-words text-caption text-foreground">
                 {result.conflict_alerts.map((alert, idx) => (
                   <li key={idx}>{alert}</li>
                 ))}
@@ -195,20 +195,20 @@ export function RagAnswerView({
           )}
 
           {result.cited_notes.length > 0 && (
-            <div className="space-y-2">
+            <div className="min-w-0 space-y-2">
               <span className="font-mono text-micro uppercase text-muted-foreground">
                 Fontes citadas ({result.cited_notes.length}) — clique para focar
               </span>
               <ul className="space-y-2">
                 {result.cited_notes.map((cited) => (
-                  <li key={cited.id}>
+                  <li key={cited.id} className="min-w-0">
                     <button
                       type="button"
                       onClick={() => onSelectNote(cited.id)}
-                      className="press flex w-full flex-col gap-1 rounded-xl border border-border bg-muted/35 p-3 text-left hover:border-brand/50"
+                      className="press flex w-full min-w-0 flex-col gap-1 rounded-xl border border-border bg-muted/35 p-3 text-left hover:border-brand/50"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-body-sm font-medium text-foreground">
+                      <div className="flex w-full min-w-0 items-start justify-between gap-2">
+                        <span className="min-w-0 break-words text-body-sm font-medium text-foreground">
                           {cited.title}
                         </span>
                         <span className="shrink-0 font-mono text-micro text-muted-foreground tabular-nums">
@@ -218,7 +218,7 @@ export function RagAnswerView({
                         </span>
                       </div>
                       {cited.summary && (
-                        <p className="line-clamp-2 text-caption text-muted-foreground">
+                        <p className="line-clamp-2 break-words text-caption text-muted-foreground">
                           {cited.summary}
                         </p>
                       )}

@@ -123,7 +123,7 @@ export function NoteCapturePanel({ onCreated }: NoteCapturePanelProps) {
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-4">
       <div className="flex items-center justify-between">
         <GlassTabs<SourceType>
           aria-label="Tipo de registro"
@@ -138,15 +138,15 @@ export function NoteCapturePanel({ onCreated }: NoteCapturePanelProps) {
         />
       </div>
 
-      <Field name="title" className="flex flex-col gap-1.5">
+      <Field name="title" className="flex min-w-0 w-full flex-col gap-1.5">
         <FieldLabel className="text-body-sm font-medium text-foreground">
           Título (opcional)
         </FieldLabel>
         <GlassInput
           size="md"
           material="tinted"
-          className="w-full bg-muted"
-          placeholder="Se deixar vazio, a IA sugere automaticamente"
+          className="!w-full max-w-full bg-muted"
+          placeholder="Opcional — a IA sugere se vazio"
           value={title}
           onValueChange={setTitle}
           clearLabel="Limpar título"
@@ -155,14 +155,14 @@ export function NoteCapturePanel({ onCreated }: NoteCapturePanelProps) {
       </Field>
 
       {sourceType === 'link' && (
-        <Field name="source_url" invalid={urlInvalid} className="flex flex-col gap-1.5">
+        <Field name="source_url" invalid={urlInvalid} className="flex min-w-0 w-full flex-col gap-1.5">
           <FieldLabel className="text-body-sm font-medium text-foreground">
             URL do artigo ou documentação
           </FieldLabel>
           <GlassInput
             size="md"
             material="tinted"
-            className="w-full bg-muted"
+            className="!w-full max-w-full bg-muted"
             start="https://"
             placeholder="exemplo.com/artigo"
             value={urlInput}
@@ -185,7 +185,7 @@ export function NoteCapturePanel({ onCreated }: NoteCapturePanelProps) {
           value={codeLanguage}
           onValueChange={(val) => setCodeLanguage(val || 'auto')}
           options={LANGUAGE_OPTIONS}
-          className="w-full"
+          className="!w-full max-w-full"
         />
       )}
 
@@ -212,16 +212,19 @@ export function NoteCapturePanel({ onCreated }: NoteCapturePanelProps) {
       />
 
       {formError && (
-        <p role="alert" className="rounded-xl border border-kind-removed/30 bg-kind-removed/10 px-3 py-2 text-caption text-kind-removed">
+        <p
+          role="alert"
+          className="break-words rounded-xl border border-kind-removed/30 bg-kind-removed/10 px-3 py-2 text-caption text-kind-removed"
+        >
           {formError}
         </p>
       )}
 
-      <div className="flex items-center justify-end pt-1">
+      <div className="flex flex-wrap items-center justify-end pr-1 pt-1">
         <GlassActionButton
           size="md"
           material="tinted"
-          className="bg-brand text-white"
+          className="max-w-full bg-brand text-white"
           pendingLabel="Salvando"
           successLabel="Na fila"
           errorLabel="Tentar novamente"

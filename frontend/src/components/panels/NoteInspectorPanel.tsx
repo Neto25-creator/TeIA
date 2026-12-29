@@ -139,10 +139,10 @@ export function NoteInspectorPanel({
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-4">
       {/* Linha de status + menu secundário ⋯ (Plano 05 Seção 4A) */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <StatusIndicator status={detail.status} />
           <span className="font-mono text-micro uppercase text-muted-foreground">
             {detail.source_type}
@@ -205,13 +205,13 @@ export function NoteInspectorPanel({
       )}
 
       {isEditing ? (
-        <div className="flex flex-col gap-3">
-          <Field name="edit_title" className="flex flex-col gap-1.5">
+        <div className="flex min-w-0 flex-col gap-3">
+          <Field name="edit_title" className="flex min-w-0 w-full flex-col gap-1.5">
             <FieldLabel className="text-body-sm font-medium text-foreground">Título</FieldLabel>
             <GlassInput
               size="md"
               material="tinted"
-              className="w-full bg-muted"
+              className="!w-full max-w-full bg-muted"
               value={editTitle}
               onValueChange={setEditTitle}
               clearLabel="Limpar título"
@@ -227,11 +227,11 @@ export function NoteInspectorPanel({
             rows={8}
             required
           />
-          <div className="flex items-center justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <GlassButton
               size="md"
               material="tinted"
-              className="bg-muted text-foreground"
+              className="bg-muted !px-4 text-foreground"
               onClick={() => setIsEditing(false)}
             >
               Cancelar
@@ -239,22 +239,22 @@ export function NoteInspectorPanel({
             <GlassButton
               size="md"
               material="tinted"
-              className="bg-brand text-white"
+              className="bg-brand !px-4 text-white"
               onClick={() => void saveEdit()}
             >
-              Salvar alterações
+              Salvar
             </GlassButton>
           </div>
         </div>
       ) : (
         <>
-          <div className="space-y-1.5">
-            <h3 className="font-display text-title text-foreground">{detail.title}</h3>
+          <div className="min-w-0 space-y-1.5">
+            <h3 className="break-words font-display text-title text-foreground">{detail.title}</h3>
             {detail.primary_theme && (
               <button
                 type="button"
                 onClick={() => onSelectTheme(detail.primary_theme!)}
-                className="press font-mono text-caption text-brand hover:underline"
+                className="press max-w-full truncate font-mono text-caption text-brand hover:underline"
               >
                 {detail.primary_theme}
               </button>
@@ -266,19 +266,19 @@ export function NoteInspectorPanel({
               href={detail.source_url}
               target="_blank"
               rel="noopener noreferrer"
-              className="press inline-flex items-center gap-1.5 truncate rounded-xl border border-border bg-muted/40 px-3 py-2 font-mono text-caption text-brand hover:border-border-strong"
+              className="press flex w-full min-w-0 items-center gap-1.5 rounded-xl border border-border bg-muted/40 px-3 py-2 font-mono text-caption text-brand hover:border-border-strong"
             >
               <HugeiconsIcon icon={LinkSquare02Icon} className="size-3.5 shrink-0" />
-              <span className="truncate">{detail.source_url}</span>
+              <span className="min-w-0 flex-1 truncate">{detail.source_url}</span>
             </a>
           )}
 
           {detail.summary && (
-            <div className="rounded-xl border border-border bg-muted/50 p-3">
+            <div className="min-w-0 rounded-xl border border-border bg-muted/50 p-3">
               <span className="block font-mono text-micro uppercase text-muted-foreground">
                 Resumo da IA
               </span>
-              <p className="mt-1 text-body-sm text-foreground">{detail.summary}</p>
+              <p className="mt-1 break-words text-body-sm text-foreground">{detail.summary}</p>
             </div>
           )}
 
@@ -290,23 +290,23 @@ export function NoteInspectorPanel({
             </div>
           )}
 
-          <div className="space-y-1.5">
+          <div className="min-w-0 space-y-1.5">
             <span className="font-mono text-micro uppercase text-muted-foreground">
               Conteúdo original
             </span>
             <pre
               className={
                 detail.source_type === 'code'
-                  ? 'overflow-x-auto rounded-xl border border-border bg-code p-3 font-mono text-ui text-foreground'
-                  : 'whitespace-pre-wrap rounded-xl border border-border bg-muted/30 p-3 font-sans text-body-sm text-foreground'
+                  ? 'max-w-full overflow-x-auto rounded-xl border border-border bg-code p-3 font-mono text-ui text-foreground'
+                  : 'max-w-full whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-xl border border-border bg-muted/30 p-3 font-sans text-body-sm text-foreground'
               }
             >
               {detail.content}
             </pre>
           </div>
 
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
+          <div className="min-w-0 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-mono text-micro uppercase text-muted-foreground">
                 Conexões diretas ({detail.connections.length})
               </span>
@@ -331,9 +331,9 @@ export function NoteInspectorPanel({
                 {detail.connections.map((conn) => (
                   <li
                     key={conn.id}
-                    className="rounded-xl border border-border bg-muted/35 p-3"
+                    className="min-w-0 rounded-xl border border-border bg-muted/35 p-3"
                   >
-                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                       <ConnectionTypeIndicator type={conn.type} />
                       <span className="font-mono text-micro text-muted-foreground tabular-nums">
                         {Math.round(conn.confidence * 100)}%
@@ -344,11 +344,13 @@ export function NoteInspectorPanel({
                     <button
                       type="button"
                       onClick={() => onNavigateToNote(conn.peer_note_id)}
-                      className="press text-left text-body-sm font-medium text-foreground hover:text-brand"
+                      className="press block max-w-full break-words text-left text-body-sm font-medium text-foreground hover:text-brand"
                     >
                       {conn.peer_note_title}
                     </button>
-                    <p className="mt-1 text-caption text-muted-foreground">{conn.justification}</p>
+                    <p className="mt-1 break-words text-caption text-muted-foreground">
+                      {conn.justification}
+                    </p>
 
                     <div className="mt-2.5 flex flex-wrap items-center gap-2">
                       {conn.type === 'contradiction' && conn.status === 'active' ? (

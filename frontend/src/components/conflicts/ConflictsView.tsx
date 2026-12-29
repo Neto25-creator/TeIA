@@ -42,9 +42,9 @@ export function ConflictsView({
   }
 
   return (
-    <div className="mx-auto flex h-full max-w-4xl flex-col gap-4 overflow-y-auto p-5">
+    <div className="mx-auto flex h-full w-full max-w-4xl flex-col gap-4 overflow-x-hidden overflow-y-auto p-5 pt-12 2xl:pt-5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <div>
+        <div className="min-w-0">
           <h1 className="font-display text-title text-foreground">
             Central de Contradições ({conflicts.length})
           </h1>
@@ -58,7 +58,7 @@ export function ConflictsView({
       <GlassAccordion
         variant="tiles"
         defaultValue={[conflicts[0].id]}
-        className="w-full"
+        className="w-full min-w-0"
       >
         {conflicts.map((conflict) => {
           const source = notesById.get(conflict.source_note_id)
@@ -68,13 +68,13 @@ export function ConflictsView({
           return (
             <GlassAccordionItem key={conflict.id} value={conflict.id}>
               <GlassAccordionTrigger>
-                <div className="flex w-full flex-wrap items-center justify-between gap-2 pr-3 text-left">
-                  <span className="font-medium text-body-sm text-foreground">
+                <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2 pr-3 text-left">
+                  <span className="min-w-0 flex-1 break-words font-medium text-body-sm text-foreground">
                     {source?.title ?? conflict.source_note_id}{' '}
                     <span className="text-muted-foreground">vs.</span>{' '}
                     {target?.title ?? conflict.target_note_id}
                   </span>
-                  <span className="inline-flex items-center gap-2">
+                  <span className="inline-flex shrink-0 items-center gap-2">
                     <ConnectionTypeIndicator type="contradiction" />
                     <span className="font-mono text-micro text-muted-foreground tabular-nums">
                       {Math.round(conflict.confidence * 100)}%
@@ -84,40 +84,40 @@ export function ConflictsView({
               </GlassAccordionTrigger>
 
               <GlassAccordionContent>
-                <div className="flex flex-col gap-4 pt-1">
-                  <p className="rounded-xl border border-kind-removed/30 bg-kind-removed/10 p-3 text-body-sm text-foreground">
+                <div className="flex min-w-0 flex-col gap-4 pt-1">
+                  <p className="break-words rounded-xl border border-kind-removed/30 bg-kind-removed/10 p-3 text-body-sm text-foreground">
                     {conflict.justification}
                   </p>
 
-                  <div className="grid gap-3 md:grid-cols-2">
-                    <div className="flex flex-col gap-2 rounded-xl border border-border bg-surface/80 p-3.5">
+                  <div className="grid min-w-0 gap-3 xl:grid-cols-2">
+                    <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-surface/80 p-3.5">
                       <span className="font-mono text-micro uppercase text-muted-foreground">
                         Nota A (anterior)
                       </span>
                       <button
                         type="button"
                         onClick={() => onInspectNote(conflict.source_note_id)}
-                        className="press text-left font-medium text-body-sm text-foreground hover:text-brand"
+                        className="press break-words text-left font-medium text-body-sm text-foreground hover:text-brand"
                       >
                         {source?.title ?? conflict.source_note_id}
                       </button>
-                      <p className="text-caption leading-relaxed text-muted-foreground">
+                      <p className="break-words [overflow-wrap:anywhere] text-caption leading-relaxed text-muted-foreground">
                         {source?.summary || source?.content}
                       </p>
                     </div>
 
-                    <div className="flex flex-col gap-2 rounded-xl border border-border bg-surface/80 p-3.5">
+                    <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-surface/80 p-3.5">
                       <span className="font-mono text-micro uppercase text-muted-foreground">
                         Nota B (posterior)
                       </span>
                       <button
                         type="button"
                         onClick={() => onInspectNote(conflict.target_note_id)}
-                        className="press text-left font-medium text-body-sm text-foreground hover:text-brand"
+                        className="press break-words text-left font-medium text-body-sm text-foreground hover:text-brand"
                       >
                         {target?.title ?? conflict.target_note_id}
                       </button>
-                      <p className="text-caption leading-relaxed text-muted-foreground">
+                      <p className="break-words [overflow-wrap:anywhere] text-caption leading-relaxed text-muted-foreground">
                         {target?.summary || target?.content}
                       </p>
                     </div>

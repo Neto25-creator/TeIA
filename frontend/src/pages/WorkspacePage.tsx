@@ -421,7 +421,7 @@ export function WorkspacePage() {
 
     if (activeView === 'list') {
       return (
-        <div className="flex h-full flex-col gap-3 overflow-y-auto p-5">
+        <div className="flex h-full min-w-0 flex-col gap-3 overflow-x-hidden overflow-y-auto p-5 pt-12 2xl:pt-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h1 className="font-display text-title text-foreground">
               Índice de Notas ({filtered.nodes.length})
@@ -430,29 +430,33 @@ export function WorkspacePage() {
               <button
                 type="button"
                 onClick={() => setThemeFilter(null)}
-                className="press rounded-full border border-border bg-surface px-3 py-1 font-mono text-caption text-muted-foreground hover:text-foreground"
+                className="press max-w-full truncate rounded-full border border-border bg-surface px-3 py-1 font-mono text-caption text-muted-foreground hover:text-foreground"
               >
                 Tema: {filters.themeFilter} ×
               </button>
             )}
           </div>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3">
             {filtered.nodes.map((note) => (
               <button
                 key={note.id}
                 type="button"
                 onClick={() => handleSelectNote(note.id)}
-                className="press flex flex-col gap-2 rounded-2xl border border-border bg-surface/90 p-4 text-left hover:border-border-strong"
+                className="press flex min-w-0 flex-col gap-2 overflow-hidden rounded-2xl border border-border bg-surface/90 p-4 text-left hover:border-border-strong"
               >
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center justify-between gap-2">
                   <StatusIndicator status={note.status} />
-                  <span className="font-mono text-micro uppercase text-muted-foreground">
+                  <span className="shrink-0 font-mono text-micro uppercase text-muted-foreground">
                     {note.source_type}
                   </span>
                 </div>
-                <span className="font-medium text-body text-foreground">{note.title}</span>
+                <span className="break-words font-medium text-body text-foreground">
+                  {note.title}
+                </span>
                 {note.summary && (
-                  <p className="line-clamp-2 text-body-sm text-muted-foreground">{note.summary}</p>
+                  <p className="line-clamp-2 break-words text-body-sm text-muted-foreground">
+                    {note.summary}
+                  </p>
                 )}
                 {note.concepts.length > 0 && (
                   <div className="mt-auto flex flex-wrap gap-1 pt-1">
@@ -608,8 +612,8 @@ export function WorkspacePage() {
             Opcional: use sua chave gratuita do Google AI Studio para testar sem o limite diário do
             demo. Ela fica apenas na aba atual (sessionStorage) e nunca é salva no banco.
           </GlassDialogDescription>
-          <div className="my-2">
-            <Field name="byok_api_key" className="flex flex-col gap-1.5">
+          <div className="my-2 min-w-0">
+            <Field name="byok_api_key" className="flex min-w-0 w-full flex-col gap-1.5">
               <FieldLabel className="text-body-sm font-medium text-foreground">
                 GEMINI_API_KEY
               </FieldLabel>
@@ -617,7 +621,7 @@ export function WorkspacePage() {
                 type="password"
                 size="md"
                 material="tinted"
-                className="w-full bg-muted"
+                className="!w-full max-w-full bg-muted"
                 placeholder="AIza…"
                 value={byokInput}
                 onValueChange={setByokInput}

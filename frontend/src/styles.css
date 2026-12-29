@@ -66,6 +66,10 @@
   --destructive: var(--kind-removed);
   --input: var(--border-strong);
 
+  --scrollbar-thumb: rgba(11, 11, 12, 0.18);
+  --scrollbar-thumb-hover: rgba(11, 11, 12, 0.34);
+  --scrollbar-track: transparent;
+
   interpolate-size: allow-keywords;
 }
 
@@ -90,6 +94,10 @@
   --kind-improved: #7cb0ff;
   --kind-fixed: #f2c27b;
   --kind-removed: #f58aa6;
+
+  --scrollbar-thumb: rgba(244, 244, 245, 0.16);
+  --scrollbar-thumb-hover: rgba(244, 244, 245, 0.32);
+  --scrollbar-track: transparent;
 }
 
 @theme inline {
@@ -128,12 +136,39 @@
 @layer base {
   :root {
     --glass-surface: var(--stage);
+    color-scheme: light;
+  }
+  [data-theme='dark'] {
+    color-scheme: dark;
   }
   html,
   body,
   #root {
     height: 100%;
     margin: 0;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  *::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-thumb);
+    border-radius: 9999px;
+    border: 1px solid transparent;
+    background-clip: padding-box;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scrollbar-thumb-hover);
+  }
+  *::-webkit-scrollbar-corner {
+    background: transparent;
   }
   body {
     background: var(--background);

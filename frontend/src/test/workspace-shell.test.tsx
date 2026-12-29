@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ConceptChip } from '@/components/common/ConceptChip'
@@ -98,6 +98,17 @@ describe('Componentes comuns e WorkspaceShell', () => {
     expect(screen.getAllByText('Demo').length).toBeGreaterThan(0)
     expect(screen.getByRole('button', { name: /Nova nota/i })).toBeInTheDocument()
     expect(screen.getByText('Palco de teste')).toBeInTheDocument()
+
+    // Digita no campo de busca e clica fora: deve recolher e limpar a busca
+    const searchInput = screen.getByRole('combobox', {
+      name: /Buscar notas, temas ou perguntar à memória/i,
+    }) as HTMLInputElement
+    fireEvent.focus(searchInput)
+    fireEvent.change(searchInput, { target: { value: 'ORM' } })
+    expect(searchInput.value).toBe('ORM')
+
+    fireEvent.pointerDown(screen.getByText('Palco de teste'))
+    expect(searchInput.value).toBe('')
   })
 
   it('useGraphEvents invalida cache do TanStack Query ao receber evento SSE note.processed', () => {
