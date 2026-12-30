@@ -17,7 +17,7 @@ Capture ideias, trechos de código e links. O **Trama** organiza tudo automatica
 
 <br />
 
-<img src="docs/media/hero-trama.png" alt="Trama — Grafo Vivo em Liquid Glass" width="100%" />
+<img src="docs/media/trama-hero.png" alt="Trama — Grafo Vivo em Liquid Glass" width="100%" />
 
 </div>
 
@@ -40,7 +40,7 @@ O **Trama** resolve isso tratando sua base como uma **rede viva de conhecimento*
 ### 1. Grafo Vivo & Painel Editorial
 
 <p align="center">
-  <img src="docs/media/01-grafo-vivo.gif" alt="Grafo Vivo e Painel Editorial em Liquid Glass" width="92%" />
+  <img src="docs/media/trama-01-grafo-vivo.gif" alt="Grafo Vivo e Painel Editorial em Liquid Glass" width="92%" />
 </p>
 
 - **O que faz:** exibe suas ideias em tela cheia, agrupadas por zonas temáticas atmosféricas (sem caixas pesadas) com cards em **Liquid Glass** hierarquizados por relevância. Ao passar o mouse ou clicar, o card e seus vizinhos acendem em azul translúcido enquanto o painel lateral editorial desliza à direita com o texto limpo, síntese e conexões.
@@ -51,7 +51,7 @@ O **Trama** resolve isso tratando sua base como uma **rede viva de conhecimento*
 ### 2. Contradições reais & Parecer da IA
 
 <p align="center">
-  <img src="docs/media/02-conflitos-ia.gif" alt="Resolução de Contradições com Ajuda da IA" width="92%" />
+  <img src="docs/media/trama-02-conflitos-ia.gif" alt="Resolução de Contradições com Ajuda da IA" width="92%" />
 </p>
 
 - **O que faz:** detecta conflitos diretos entre decisões (ex.: *"PostgreSQL Serverless no Neon"* vs. *"Migrar banco principal para Supabase"*). Na aba **Conflitos**, você compara **Opção A** e **Opção B** lado a lado, pode clicar em **Pedir ajuda da IA** para receber um parecer considerando todo o restante do projeto, e escolhe qual caminho seguir. A opção descartada sai do grafo e fica registrada como histórico de decisão dentro do card escolhido.
@@ -62,7 +62,7 @@ O **Trama** resolve isso tratando sua base como uma **rede viva de conhecimento*
 ### 3. Spotlight `⌘K` & Consulta Fiel à Memória (RAG)
 
 <p align="center">
-  <img src="docs/media/03-busca-rag.gif" alt="Busca Spotlight e Síntese RAG da Memória" width="92%" />
+  <img src="docs/media/trama-03-busca-rag.gif" alt="Busca Spotlight e Síntese RAG da Memória" width="92%" />
 </p>
 
 - **O que faz:** uma única barra flutuante central (`Ctrl/⌘ K`) unifica busca instantânea de notas, filtro por tema (com chip removível dentro do input) e perguntas em linguagem natural à sua base. As respostas listam as fontes citadas com relevância e iluminam diretamente os cards correspondentes no grafo.
@@ -73,7 +73,7 @@ O **Trama** resolve isso tratando sua base como uma **rede viva de conhecimento*
 ### 4. Lista Editorial & Multi-IA (BYOK)
 
 <p align="center">
-  <img src="docs/media/04-lista-multi-ia.gif" alt="Lista Editorial estilo Linear/Raycast e Seletor Multi-IA" width="92%" />
+  <img src="docs/media/trama-04-lista-multi-ia.gif" alt="Lista Editorial estilo Linear/Raycast e Seletor Multi-IA" width="92%" />
 </p>
 
 - **O que faz:** além do grafo, a aba **Lista** organiza suas notas em coluna única centralizada (estilo Linear/Raycast) com abas *Por tema · Recentes · Mais conectadas* e leitura em drawer lateral com botão **Ver no grafo**. No menu `⋯`, você escolhe qual IA conectar (**Gemini, ChatGPT, Claude ou DeepSeek**) ou experimenta o **Modo Demo** gratuito sem criar conta.
