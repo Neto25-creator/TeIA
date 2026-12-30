@@ -92,18 +92,18 @@ class BackgroundWorker:
             db.commit()
             return int(result.rowcount or 0)
 
-    def _claim_next_job(self) -> tuple[str, str] | None:
+    def _claim_next_job(self, note_id: str | None = None) -> tuple[str, str] | None:
         """Seleciona o próximo job elegível (pending e next_run_at <= agora) de forma segura."""
         now = utc_now()
         with self.session_factory() as db:
+            stmt = select(ProcessingJob).where(
+                ProcessingJob.status == JobStatus.PENDING.value,
+                ProcessingJob.next_run_at <= now,
+            )
+            if note_id is not None:
+                stmt = stmt.where(ProcessingJob.note_id == note_id)
             job = db.scalar(
-                select(ProcessingJob)
-                .where(
-                    ProcessingJob.status == JobStatus.PENDING.value,
-                    ProcessingJob.next_run_at <= now,
-                )
-                .order_by(ProcessingJob.next_run_at.asc(), ProcessingJob.created_at.asc())
-                .limit(1)
+                stmt.order_by(ProcessingJob.next_run_at.asc(), ProcessingJob.created_at.asc()).limit(1)
             )
             if job is None:
                 return None
@@ -122,9 +122,13 @@ class BackgroundWorker:
             db.commit()
             return job.id, note.id
 
-    async def process_next_job(self) -> bool:
+    async def process_note_immediately(self, note_id: str) -> bool:
+        """Processa imediatamente o job pendente de uma nota (usado em execução serverless na Vercel)."""
+        return await self.process_next_job(note_id=note_id)
+
+    async def process_next_job(self, note_id: str | None = None) -> bool:
         """Processa 1 job pendente se existir. Retorna True se algum job foi processado."""
-        claimed = self._claim_next_job()
+        claimed = self._claim_next_job(note_id=note_id)
         if claimed is None:
             return False
 

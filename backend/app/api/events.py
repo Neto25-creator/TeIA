@@ -61,9 +61,9 @@ async def stream_events(
     event_bus: EventBus = Depends(get_event_bus),
     settings: Settings = Depends(get_app_settings),
 ) -> StreamingResponse:
-    # Em desenvolvimento, recicla conexões SSE a cada 25s (EventSource reconecta sozinho)
-    # para impedir deadlock do `uvicorn --reload` ao salvar arquivos no backend.
-    max_duration = 25.0 if settings.app_env == "development" else None
+    # Em desenvolvimento e na Vercel (serverless), recicla conexões SSE a cada 25s
+    # (EventSource reconecta automaticamente via retry: 1500) evitando timeout/deadlock.
+    max_duration = 25.0 if (settings.app_env == "development" or settings.is_vercel) else None
     return StreamingResponse(
         sse_event_stream(
             event_bus,

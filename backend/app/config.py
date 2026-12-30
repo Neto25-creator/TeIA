@@ -69,6 +69,12 @@ class Settings(BaseSettings):
     demo_cleanup_enabled: bool = Field(default=False)
     demo_note_ttl_hours: int = Field(default=24, ge=1)
 
+    # Metadados injetados automaticamente pela Vercel em produção/preview
+    vercel: str = Field(default="")
+    vercel_url: str = Field(default="")
+    vercel_branch_url: str = Field(default="")
+    vercel_project_production_url: str = Field(default="")
+
     # Worker asyncio em segundo plano (cadência e retry/backoff)
     enable_worker: bool = Field(default=True)
     worker_poll_interval_seconds: float = Field(default=1.0, gt=0)
@@ -87,12 +93,26 @@ class Settings(BaseSettings):
         return self.sqlalchemy_database_url
 
     @property
+    def is_vercel(self) -> bool:
+        return bool(self.vercel.strip())
+
+    @property
     def cors_origins(self) -> list[str]:
         origins = [
             origin.strip()
             for origin in self.frontend_url.split(",")
             if origin.strip()
         ]
+        for host in (
+            self.vercel_url,
+            self.vercel_branch_url,
+            self.vercel_project_production_url,
+        ):
+            clean = host.strip().removeprefix("https://").removeprefix("http://").rstrip("/")
+            if clean:
+                origin = f"https://{clean}"
+                if origin not in origins:
+                    origins.append(origin)
         if self.app_env == "development":
             for local in ("http://localhost:5173", "http://127.0.0.1:5173"):
                 if local not in origins:

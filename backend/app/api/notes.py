@@ -14,7 +14,7 @@ from app.api.deps import (
 )
 from app.config import Settings
 from app.db.database import get_db
-from app.db.models import NoteStatus, SourceType
+from app.db.models import Note, NoteStatus, SourceType
 from app.schemas.notes import NoteCreate, NoteDetail, NoteRead, NoteUpdate
 from app.services import note_service
 from app.services.firebase_auth import AuthenticatedUser
@@ -85,7 +85,14 @@ async def create_note(
             x_ai_provider, x_ai_api_key, x_gemini_api_key
         )
         worker.set_ephemeral_api_key(created.id, api_key_override, provider_override)
-        worker.notify()
+        if settings.is_vercel:
+            await worker.process_note_immediately(created.id)
+            db.expire_all()
+            refreshed = db.get(Note, created.id)
+            if refreshed is not None:
+                return note_service.note_to_read(refreshed)
+        else:
+            worker.notify()
     return created
 
 
@@ -104,7 +111,7 @@ def get_note(
 
 
 @router.patch("/{note_id}", response_model=NoteRead)
-def update_note(
+async def update_note(
     note_id: str,
     payload: NoteUpdate,
     db: Session = Depends(get_db),
@@ -122,7 +129,14 @@ def update_note(
             x_ai_provider, x_ai_api_key, x_gemini_api_key
         )
         worker.set_ephemeral_api_key(updated.id, api_key_override, provider_override)
-        worker.notify()
+        if settings.is_vercel:
+            await worker.process_note_immediately(updated.id)
+            db.expire_all()
+            refreshed = db.get(Note, updated.id)
+            if refreshed is not None:
+                return note_service.note_to_read(refreshed)
+        else:
+            worker.notify()
     return updated
 
 
@@ -142,7 +156,7 @@ def delete_note(
     response_model=NoteRead,
     dependencies=[Depends(enforce_note_write_rate_limit)],
 )
-def reprocess_note(
+async def reprocess_note(
     note_id: str,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
@@ -159,5 +173,12 @@ def reprocess_note(
             x_ai_provider, x_ai_api_key, x_gemini_api_key
         )
         worker.set_ephemeral_api_key(reprocessed.id, api_key_override, provider_override)
-        worker.notify()
+        if settings.is_vercel:
+            await worker.process_note_immediately(reprocessed.id)
+            db.expire_all()
+            refreshed = db.get(Note, reprocessed.id)
+            if refreshed is not None:
+                return note_service.note_to_read(refreshed)
+        else:
+            worker.notify()
     return reprocessed

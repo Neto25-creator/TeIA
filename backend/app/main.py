@@ -36,7 +36,9 @@ def create_app(
     app_session_factory = session_factory or SessionLocal
     app_token_verifier = token_verifier or FirebaseTokenVerifier(app_settings.firebase_project_id)
     should_start_worker = (
-        app_settings.enable_worker if start_worker is None else start_worker
+        (app_settings.enable_worker and not app_settings.is_vercel)
+        if start_worker is None
+        else start_worker
     )
 
     worker = BackgroundWorker(
