@@ -54,7 +54,7 @@ O **Trama** resolve isso tratando sua base como uma **rede viva de conhecimento*
   <img src="docs/media/02-conflitos-ia.gif" alt="Resolução de Contradições com Ajuda da IA" width="92%" />
 </p>
 
-- **O que faz:** detecta conflitos diretos entre decisões (ex.: *"Evitar ORM"* vs. *"Adotar SQLAlchemy 2.0"*). Na aba **Conflitos**, você compara **Opção A** e **Opção B** lado a lado, pode clicar em **Pedir ajuda da IA** para receber um parecer considerando todo o restante do projeto, e escolhe qual caminho seguir. A opção descartada sai do grafo e fica registrada como histórico de decisão dentro do card escolhido.
+- **O que faz:** detecta conflitos diretos entre decisões (ex.: *"PostgreSQL Serverless no Neon"* vs. *"Migrar banco principal para Supabase"*). Na aba **Conflitos**, você compara **Opção A** e **Opção B** lado a lado, pode clicar em **Pedir ajuda da IA** para receber um parecer considerando todo o restante do projeto, e escolhe qual caminho seguir. A opção descartada sai do grafo e fica registrada como histórico de decisão dentro do card escolhido.
 - **Como faz:** o pipeline de análise aplica limiares rígidos de confiança (`>= 0.80` para contradições) e memória de pares rejeitados (`rejected_pairs`). Ao clicar em **Pedir ajuda da IA**, `POST /api/connections/{id}/advise` envia Opção A, Opção B e até 20 notas ativas do projeto com saída estruturada validada em **Pydantic v2**.
 
 ---
