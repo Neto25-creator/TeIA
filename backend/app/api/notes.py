@@ -6,11 +6,11 @@ from sqlalchemy.orm import Session
 from app.api.deps import (
     enforce_note_write_rate_limit,
     enforce_read_rate_limit,
-    extract_byok_credentials,
     get_app_settings,
     get_background_worker,
     get_link_extractor,
     get_optional_current_user,
+    resolve_effective_byok_credentials,
 )
 from app.config import Settings
 from app.db.database import get_db
@@ -81,8 +81,13 @@ async def create_note(
         is_demo=is_demo_write,
     )
     if worker is not None and created.status == NoteStatus.PENDING:
-        provider_override, api_key_override = extract_byok_credentials(
-            x_ai_provider, x_ai_api_key, x_gemini_api_key
+        provider_override, api_key_override = resolve_effective_byok_credentials(
+            db,
+            current_user=current_user,
+            settings=settings,
+            x_ai_provider=x_ai_provider,
+            x_ai_api_key=x_ai_api_key,
+            x_gemini_api_key=x_gemini_api_key,
         )
         worker.set_ephemeral_api_key(created.id, api_key_override, provider_override)
         if settings.is_vercel:
@@ -125,8 +130,13 @@ async def update_note(
     owner_uid = current_user.uid if current_user is not None else None
     updated = note_service.update_note(db, note_id, payload, settings=settings, owner_uid=owner_uid)
     if worker is not None and updated.status == NoteStatus.PENDING:
-        provider_override, api_key_override = extract_byok_credentials(
-            x_ai_provider, x_ai_api_key, x_gemini_api_key
+        provider_override, api_key_override = resolve_effective_byok_credentials(
+            db,
+            current_user=current_user,
+            settings=settings,
+            x_ai_provider=x_ai_provider,
+            x_ai_api_key=x_ai_api_key,
+            x_gemini_api_key=x_gemini_api_key,
         )
         worker.set_ephemeral_api_key(updated.id, api_key_override, provider_override)
         if settings.is_vercel:
@@ -169,8 +179,13 @@ async def reprocess_note(
     owner_uid = current_user.uid if current_user is not None else None
     reprocessed = note_service.reprocess_note(db, note_id, settings=settings, owner_uid=owner_uid)
     if worker is not None and reprocessed.status == NoteStatus.PENDING:
-        provider_override, api_key_override = extract_byok_credentials(
-            x_ai_provider, x_ai_api_key, x_gemini_api_key
+        provider_override, api_key_override = resolve_effective_byok_credentials(
+            db,
+            current_user=current_user,
+            settings=settings,
+            x_ai_provider=x_ai_provider,
+            x_ai_api_key=x_ai_api_key,
+            x_gemini_api_key=x_gemini_api_key,
         )
         worker.set_ephemeral_api_key(reprocessed.id, api_key_override, provider_override)
         if settings.is_vercel:

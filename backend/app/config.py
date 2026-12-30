@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     firebase_project_id: str = Field(default="")
     require_auth_outside_demo: bool = Field(default=True)
 
+    # Chave simétrica (Fernet) para criptografar em repouso as API keys BYOK salvas na conta do usuário
+    byok_encryption_key: str = Field(default="")
+
     # Configurações de provedores de IA (chaves sempre via env ou BYOK efêmero em RAM)
     gemini_api_key: str = Field(default="")
     gemini_embedding_model: str = Field(default="gemini-embedding-001")

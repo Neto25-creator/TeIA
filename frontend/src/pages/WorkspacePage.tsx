@@ -35,12 +35,15 @@ const KnowledgeGraphCanvas = lazy(() =>
 import { NoteInspectorPanel } from '@/components/panels/NoteInspectorPanel'
 import { RagAnswerView } from '@/components/panels/RagAnswerView'
 import {
+  useAccountAiSettingsQuery,
   useClearWorkspaceMutation,
+  useDeleteAccountAiSettingsMutation,
   useDeleteConnectionMutation,
   useDeleteNoteMutation,
   useGraphQuery,
   useHealthQuery,
   useResetDemoMutation,
+  useSaveAccountAiSettingsMutation,
   useUpdateConnectionMutation,
 } from '@/hooks/useGraphData'
 import { useGoogleAuth } from '@/hooks/useGoogleAuth'
@@ -77,6 +80,7 @@ export function WorkspacePage() {
       void queryClient.invalidateQueries({ queryKey: ['graph'] })
       void queryClient.invalidateQueries({ queryKey: ['health'] })
       void queryClient.invalidateQueries({ queryKey: ['note'] })
+      void queryClient.invalidateQueries({ queryKey: ['ai-settings'] })
     },
   })
   const [activeView, setActiveView] = useState<WorkspaceView>('graph')
@@ -103,11 +107,32 @@ export function WorkspacePage() {
   const ownerUid = googleUser?.uid ?? null
   const healthQuery = useHealthQuery({ enabled: !authLoading, ownerUid })
   const graphQuery = useGraphQuery(false, { enabled: !authLoading, ownerUid })
+  const accountAiSettingsQuery = useAccountAiSettingsQuery({
+    enabled: !authLoading && Boolean(googleUser),
+    ownerUid,
+  })
+  const saveAccountAiMutation = useSaveAccountAiSettingsMutation()
+  const deleteAccountAiMutation = useDeleteAccountAiSettingsMutation()
   const deleteNoteMutation = useDeleteNoteMutation()
   const updateConnMutation = useUpdateConnectionMutation()
   const deleteConnMutation = useDeleteConnectionMutation()
   const resetDemoMutation = useResetDemoMutation()
   const clearWorkspaceMutation = useClearWorkspaceMutation()
+
+  const accountAiSettings = googleUser ? (accountAiSettingsQuery.data ?? null) : null
+  const activeAiProvider =
+    (accountAiSettings?.configured ? accountAiSettings.provider : null) ??
+    byokConfig?.provider ??
+    null
+  const hasAnyAiKeyConfigured = Boolean(activeAiProvider)
+
+  // Quando a conta já possui chave criptografada no backend, limpa eventual chave temporária de sessionStorage
+  useEffect(() => {
+    if (googleUser && accountAiSettings?.configured && byokConfig) {
+      setStoredByokConfig(null)
+      setByokConfig(null)
+    }
+  }, [googleUser, accountAiSettings?.configured, byokConfig])
 
   const graph = graphQuery.data
   const notes = graph?.nodes ?? []
@@ -393,18 +418,18 @@ export function WorkspacePage() {
     if (!googleUser) {
       promptGoogleAuth(
         'Entre com sua conta Google para criar e salvar seu grafo próprio.',
-        byokConfig ? 'open-capture' : 'open-byok-then-capture',
+        hasAnyAiKeyConfigured ? 'open-capture' : 'open-byok-then-capture',
       )
       return
     }
-    if (!byokConfig) {
+    if (!hasAnyAiKeyConfigured) {
       byokDialogRef.current.open()
       return
     }
     setSelectedEdge(null)
     setHighlightedNoteIds(new Set())
     setPanel({ kind: 'capture' })
-  }, [googleUser, byokConfig, promptGoogleAuth])
+  }, [googleUser, hasAnyAiKeyConfigured, promptGoogleAuth])
 
   const handleDeleteNoteFromCanvas = useCallback(
     (note: NoteRead) => {
@@ -657,7 +682,7 @@ export function WorkspacePage() {
         }}
         onOpenShortcuts={() => shortcutsDialogRef.current.open()}
         onExport={handleExport}
-        activeByokProvider={byokConfig?.provider ?? null}
+        activeByokProvider={activeAiProvider}
         onOpenByokSettings={() => byokDialogRef.current.open()}
         googleUser={googleUser}
         onOpenGoogleAuth={() => {
@@ -775,6 +800,17 @@ export function WorkspacePage() {
           pendingAfterAuthRef.current = null
           setAuthDialogReason(null)
           if (next === 'open-byok-then-capture') {
+            try {
+              const saved = await apiClient.getAiSettings()
+              if (saved.configured) {
+                setSelectedEdge(null)
+                setHighlightedNoteIds(new Set())
+                setPanel({ kind: 'capture' })
+                return
+              }
+            } catch {
+              // Se não conseguir verificar agora, abre o diálogo BYOK normalmente
+            }
             window.setTimeout(() => byokDialogRef.current.open(), 180)
           } else if (next === 'open-capture') {
             setSelectedEdge(null)
@@ -784,6 +820,8 @@ export function WorkspacePage() {
         }}
         onSignOut={async () => {
           await signOutGoogle()
+          setStoredByokConfig(null)
+          setByokConfig(null)
           setSelectedEdge(null)
           setPanel({ kind: 'closed' })
           setHighlightedNoteIds(new Set())
@@ -793,27 +831,47 @@ export function WorkspacePage() {
         }}
       />
 
-      {/* Diálogo estilizado Multi-IA (Gemini, ChatGPT, Claude, DeepSeek) — salvo só em sessionStorage */}
+      {/* Diálogo estilizado Multi-IA (Gemini, ChatGPT, Claude, DeepSeek) — salvo na conta Google com criptografia */}
       <AiProviderDialog
         controller={byokDialogRef.current}
         activeConfig={byokConfig}
-        onSave={(nextConfig) => {
-          setStoredByokConfig(nextConfig)
-          setByokConfig(nextConfig)
-          toast.success(`${getAiProviderLabel(nextConfig.provider)} conectado nesta sessão`, {
-            description: 'As próximas análises e consultas usarão sua chave.',
-          })
+        savedAccountSettings={accountAiSettings}
+        isSignedIn={Boolean(googleUser)}
+        isSaving={saveAccountAiMutation.isPending || deleteAccountAiMutation.isPending}
+        onSave={async (nextConfig) => {
+          if (googleUser) {
+            const saved = await saveAccountAiMutation.mutateAsync({
+              provider: nextConfig.provider,
+              api_key: nextConfig.apiKey,
+            })
+            setStoredByokConfig(null)
+            setByokConfig(null)
+            toast.success(`${getAiProviderLabel(saved.provider ?? nextConfig.provider)} salvo na sua conta`, {
+              description: 'Sua chave ficou guardada com criptografia e será usada automaticamente.',
+            })
+          } else {
+            setStoredByokConfig(nextConfig)
+            setByokConfig(nextConfig)
+            toast.success(`${getAiProviderLabel(nextConfig.provider)} conectado nesta sessão`, {
+              description: 'Entre com Google se quiser manter sua chave salva na conta.',
+            })
+          }
           if (notes.length === 0 && googleUser) {
             setSelectedEdge(null)
             setHighlightedNoteIds(new Set())
             setPanel({ kind: 'capture' })
           }
         }}
-        onDisconnect={() => {
+        onDisconnect={async () => {
+          if (googleUser && accountAiSettings?.configured) {
+            await deleteAccountAiMutation.mutateAsync()
+          }
           setStoredByokConfig(null)
           setByokConfig(null)
           toast.info('Provedor desconectado', {
-            description: 'Voltando a usar a cota de demonstração do servidor.',
+            description: googleUser
+              ? 'A chave foi removida da sua conta.'
+              : 'Voltando a usar a cota de demonstração do servidor.',
           })
         }}
       />

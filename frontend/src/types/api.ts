@@ -190,6 +190,20 @@ export interface WorkspaceClearResponse {
   notes_deleted: number
 }
 
+export type AiProviderName = 'gemini' | 'openai' | 'claude' | 'deepseek'
+
+export interface UserAiSettingsRead {
+  configured: boolean
+  provider: AiProviderName | null
+  key_hint: string | null
+  updated_at: string | null
+}
+
+export interface UserAiSettingsUpdate {
+  provider: AiProviderName
+  api_key: string
+}
+
 export type SSEEventType =
   | 'connected'
   | 'note.processing'

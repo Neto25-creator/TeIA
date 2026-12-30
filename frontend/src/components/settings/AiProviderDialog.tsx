@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { Field, FieldLabel } from '@ui-sdk/react/field'
 
 import type { AiProviderId, ByokConfig } from '@/api/client'
+import { GlassButton } from '@/components/liquid-glass'
 import {
   createDialogController,
   GlassDialog,
@@ -13,6 +14,7 @@ import {
 } from '@/components/liquid-glass/glass-dialog'
 import { GlassInput } from '@/components/liquid-glass/glass-input'
 import { cn } from '@/lib/utils'
+import type { UserAiSettingsRead } from '@/types/api'
 
 export interface AiProviderOption {
   id: AiProviderId
@@ -186,49 +188,95 @@ export function getAiProviderLabel(id: AiProviderId): string {
 export interface AiProviderDialogProps {
   controller: ReturnType<typeof createDialogController<unknown, string>>
   activeConfig: ByokConfig | null
-  onSave: (config: ByokConfig) => void
-  onDisconnect: () => void
+  savedAccountSettings?: UserAiSettingsRead | null
+  isSignedIn?: boolean
+  isSaving?: boolean
+  onSave: (config: ByokConfig) => void | Promise<void>
+  onDisconnect: () => void | Promise<void>
 }
 
 /**
  * Seletor estilizado multi-IA (BYOK) com ícones de marca para Gemini, ChatGPT, Claude e DeepSeek.
- * A chave fica apenas em sessionStorage da aba atual — nunca persistida no banco ou repositório.
+ * Quando o usuário está logado com Google, salva criptografada na conta; sem login, usa sessionStorage.
  */
 export function AiProviderDialog({
   controller,
   activeConfig,
+  savedAccountSettings = null,
+  isSignedIn = false,
+  isSaving = false,
   onSave,
   onDisconnect,
 }: AiProviderDialogProps) {
+  const savedProvider =
+    isSignedIn && savedAccountSettings?.configured ? savedAccountSettings.provider : null
+  const activeProvider = savedProvider ?? activeConfig?.provider ?? null
+
   const [selectedProvider, setSelectedProvider] = useState<AiProviderId>(
-    activeConfig?.provider ?? 'gemini',
+    activeProvider ?? 'gemini',
   )
-  const [apiKeyInput, setApiKeyInput] = useState(activeConfig?.apiKey ?? '')
+  const [apiKeyInput, setApiKeyInput] = useState(
+    !isSignedIn && activeConfig ? activeConfig.apiKey : '',
+  )
+  const [saveError, setSaveError] = useState<string | null>(null)
   // Mantém o campo readOnly até o usuário interagir, impedindo autofill de senhas salvas no navegador
   const [inputUnlocked, setInputUnlocked] = useState(false)
 
   useEffect(() => {
-    if (activeConfig) {
+    if (savedProvider) {
+      setSelectedProvider(savedProvider)
+      setApiKeyInput('')
+    } else if (activeConfig) {
       setSelectedProvider(activeConfig.provider)
       setApiKeyInput(activeConfig.apiKey)
     } else {
       setApiKeyInput('')
     }
-  }, [activeConfig])
+  }, [activeConfig, savedProvider])
 
   const activeOption =
     AI_PROVIDER_OPTIONS.find((opt) => opt.id === selectedProvider) ?? AI_PROVIDER_OPTIONS[0]
 
   const handleSelectProvider = (nextId: AiProviderId) => {
     setSelectedProvider(nextId)
-    if (activeConfig && activeConfig.provider === nextId) {
+    setSaveError(null)
+    if (!isSignedIn && activeConfig && activeConfig.provider === nextId) {
       setApiKeyInput(activeConfig.apiKey)
-    } else if (activeConfig && activeConfig.provider !== nextId) {
+    } else {
       setApiKeyInput('')
     }
   }
 
   const trimmedKey = apiKeyInput.trim()
+  const hasSavedKeyForSelected =
+    Boolean(isSignedIn && savedAccountSettings?.configured && savedAccountSettings.provider === selectedProvider)
+  const hasAnyActiveKey = Boolean(savedProvider || activeConfig)
+
+  const handleSubmit = async () => {
+    if (!trimmedKey || isSaving) return
+    setSaveError(null)
+    try {
+      await onSave({ provider: selectedProvider, apiKey: trimmedKey })
+      setApiKeyInput('')
+      setInputUnlocked(false)
+      controller.close()
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Não foi possível salvar a chave.')
+    }
+  }
+
+  const handleDisconnectClick = async () => {
+    if (isSaving) return
+    setSaveError(null)
+    try {
+      await onDisconnect()
+      setApiKeyInput('')
+      setInputUnlocked(false)
+      controller.close()
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Não foi possível remover a chave.')
+    }
+  }
 
   return (
     <GlassDialog
@@ -236,14 +284,17 @@ export function AiProviderDialog({
       onOpenChange={(open) => {
         if (!open) {
           setInputUnlocked(false)
-          setApiKeyInput(activeConfig?.apiKey ?? '')
+          setSaveError(null)
+          setApiKeyInput(!isSignedIn && activeConfig ? activeConfig.apiKey : '')
         }
       }}
     >
       <GlassDialogContent className="sm:max-w-[440px]">
         <GlassDialogTitle>Conectar provedor de IA</GlassDialogTitle>
         <GlassDialogDescription>
-          Escolha qual IA deseja usar com sua própria chave nesta sessão (sessionStorage).
+          {isSignedIn
+            ? 'Sua chave fica salva com criptografia na sua conta Google — não precisa digitar de novo ao entrar.'
+            : 'Escolha qual IA deseja usar nesta sessão. Entre com Google para salvar sua chave na conta.'}
         </GlassDialogDescription>
 
         {/* Grade 2x2 estilizada com ícones das 4 IAs */}
@@ -254,7 +305,7 @@ export function AiProviderDialog({
         >
           {AI_PROVIDER_OPTIONS.map((option) => {
             const isSelected = option.id === selectedProvider
-            const isConnected = activeConfig?.provider === option.id
+            const isConnected = activeProvider === option.id
 
             return (
               <button
@@ -308,10 +359,27 @@ export function AiProviderDialog({
 
         {/* Campo da chave do provedor selecionado (anti-autofill: type="text" + máscara CSS + readOnly até foco) */}
         <div className="my-2 min-w-0 space-y-2">
+          {hasSavedKeyForSelected && savedAccountSettings?.key_hint && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2 text-[12px]">
+              <span className="flex items-center gap-2 text-foreground/85">
+                <span
+                  aria-hidden
+                  className="size-1.5 shrink-0 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.8)]"
+                />
+                <span>Salva na sua conta</span>
+              </span>
+              <span className="font-mono text-[11px] text-foreground/70">
+                {savedAccountSettings.key_hint}
+              </span>
+            </div>
+          )}
+
           <Field name="provider_session_token" className="flex min-w-0 w-full flex-col gap-1.5">
             <div className="flex items-baseline justify-between gap-2">
               <FieldLabel className="text-body-sm font-medium text-foreground">
-                Chave {activeOption.name}
+                {hasSavedKeyForSelected
+                  ? `Atualizar chave ${activeOption.name}`
+                  : `Chave ${activeOption.name}`}
               </FieldLabel>
               <span className="truncate font-mono text-[10.5px] text-muted-foreground">
                 {activeOption.modelHint}
@@ -323,9 +391,16 @@ export function AiProviderDialog({
               material="tinted"
               className="!w-full max-w-full bg-muted"
               inputClassName="secret-key-mask"
-              placeholder={activeOption.placeholder}
+              placeholder={
+                hasSavedKeyForSelected
+                  ? 'Cole uma nova chave apenas se quiser substituir'
+                  : activeOption.placeholder
+              }
               value={apiKeyInput}
-              onValueChange={setApiKeyInput}
+              onValueChange={(next) => {
+                setApiKeyInput(next)
+                if (saveError) setSaveError(null)
+              }}
               clearLabel="Limpar chave"
               readOnly={!inputUnlocked}
               onFocus={() => setInputUnlocked(true)}
@@ -340,29 +415,53 @@ export function AiProviderDialog({
               data-form-type="other"
             />
           </Field>
+
+          {saveError && (
+            <p
+              role="alert"
+              className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11.5px] text-amber-600 dark:text-amber-300"
+            >
+              {saveError}
+            </p>
+          )}
+
           <p className="text-[11px] leading-relaxed text-muted-foreground">
-            Obtenha sua chave em <span className="font-mono text-foreground/75">{activeOption.consoleHint}</span>.
-            Ela fica só nesta aba e nunca é gravada no banco.
+            Obtenha sua chave em{' '}
+            <span className="font-mono text-foreground/75">{activeOption.consoleHint}</span>.{' '}
+            {isSignedIn
+              ? 'Guardada com criptografia na sua conta e nunca exibida novamente.'
+              : 'Sem login, fica só nesta aba (sessionStorage).'}
           </p>
         </div>
 
         <GlassDialogFooter>
-          <GlassDialogClose>Cancelar</GlassDialogClose>
-          {activeConfig && (
-            <GlassDialogClose variant="destructive" onClick={onDisconnect}>
-              Desconectar
-            </GlassDialogClose>
+          <GlassDialogClose disabled={isSaving}>Cancelar</GlassDialogClose>
+          {hasAnyActiveKey && (
+            <GlassButton
+              size="sm"
+              material="clear"
+              disabled={isSaving}
+              className="text-red-500 hover:bg-red-500/10 dark:text-red-400"
+              onClick={() => void handleDisconnectClick()}
+            >
+              {isSignedIn && savedProvider ? 'Remover da conta' : 'Desconectar'}
+            </GlassButton>
           )}
-          <GlassDialogClose
-            variant="solid"
-            disabled={!trimmedKey}
-            onClick={() => {
-              if (!trimmedKey) return
-              onSave({ provider: selectedProvider, apiKey: trimmedKey })
-            }}
+          <GlassButton
+            size="sm"
+            material="tinted"
+            disabled={!trimmedKey || isSaving}
+            className="bg-neutral-900 text-white dark:bg-white/92 dark:text-neutral-950"
+            onClick={() => void handleSubmit()}
           >
-            Conectar {activeOption.name}
-          </GlassDialogClose>
+            {isSaving
+              ? 'Salvando…'
+              : hasSavedKeyForSelected
+                ? 'Atualizar chave'
+                : isSignedIn
+                  ? `Salvar ${activeOption.name}`
+                  : `Conectar ${activeOption.name}`}
+          </GlassButton>
         </GlassDialogFooter>
       </GlassDialogContent>
     </GlassDialog>

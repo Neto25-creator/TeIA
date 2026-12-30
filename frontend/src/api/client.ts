@@ -11,6 +11,8 @@ import type {
   NoteUpdatePayload,
   QueryResponse,
   SourceType,
+  UserAiSettingsRead,
+  UserAiSettingsUpdate,
   WorkspaceClearResponse,
 } from '@/types/api'
 
@@ -260,6 +262,20 @@ export const apiClient = {
   clearWorkspace: () =>
     apiRequest<WorkspaceClearResponse>('/api/workspace/clear', {
       method: 'POST',
+    }),
+
+  getAiSettings: (signal?: AbortSignal) =>
+    apiRequest<UserAiSettingsRead>('/api/settings/ai', { signal }),
+
+  saveAiSettings: (payload: UserAiSettingsUpdate) =>
+    apiRequest<UserAiSettingsRead>('/api/settings/ai', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteAiSettings: () =>
+    apiRequest<void>('/api/settings/ai', {
+      method: 'DELETE',
     }),
 
   getExportUrl: (format: 'json' | 'markdown') =>

@@ -249,3 +249,21 @@ class ProcessingJob(Base):
     )
 
     note: Mapped[Note] = relationship("Note", back_populates="processing_jobs")
+
+
+class UserAiSetting(Base):
+    """Provedor e API key BYOK salvos com criptografia em repouso na conta do usuário."""
+
+    __tablename__ = "user_ai_settings"
+
+    owner_uid: Mapped[str] = mapped_column(String(128), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    encrypted_api_key: Mapped[str] = mapped_column(Text, nullable=False)
+    key_hint: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+    )

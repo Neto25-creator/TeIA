@@ -5,6 +5,7 @@ import type {
   ConnectionUpdatePayload,
   NoteCreatePayload,
   NoteUpdatePayload,
+  UserAiSettingsUpdate,
 } from '@/types/api'
 
 export interface ScopedQueryOptions {
@@ -136,6 +137,42 @@ export function useClearWorkspaceMutation() {
       void queryClient.invalidateQueries({ queryKey: ['graph'] })
       void queryClient.invalidateQueries({ queryKey: ['note'] })
       void queryClient.invalidateQueries({ queryKey: ['health'] })
+    },
+  })
+}
+
+export function useAccountAiSettingsQuery(options: ScopedQueryOptions = {}) {
+  const { enabled = false, ownerUid = null } = options
+  return useQuery({
+    queryKey: ['ai-settings', ownerUid ?? 'anon'],
+    queryFn: ({ signal }) => apiClient.getAiSettings(signal),
+    enabled: enabled && Boolean(ownerUid),
+    staleTime: 60_000,
+    retry: 1,
+  })
+}
+
+export function useSaveAccountAiSettingsMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: UserAiSettingsUpdate) => apiClient.saveAiSettings(payload),
+    onSuccess: (saved) => {
+      queryClient.setQueriesData({ queryKey: ['ai-settings'] }, saved)
+      void queryClient.invalidateQueries({ queryKey: ['ai-settings'] })
+    },
+  })
+}
+
+export function useDeleteAccountAiSettingsMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => apiClient.deleteAiSettings(),
+    onSuccess: () => {
+      queryClient.setQueriesData(
+        { queryKey: ['ai-settings'] },
+        { configured: false, provider: null, key_hint: null, updated_at: null },
+      )
+      void queryClient.invalidateQueries({ queryKey: ['ai-settings'] })
     },
   })
 }

@@ -12,10 +12,12 @@ from app.ai.provider import (
 )
 from app.api.deps import (
     enforce_query_rate_limit,
-    extract_byok_credentials,
     get_ai_provider,
+    get_app_settings,
     get_optional_current_user,
+    resolve_effective_byok_credentials,
 )
+from app.config import Settings
 from app.db.database import get_db
 from app.schemas.connections import ConflictAdviceResponse, ConnectionRead, ConnectionUpdate
 from app.services import connection_service
@@ -55,13 +57,19 @@ async def advise_conflict_route(
     connection_id: str,
     db: Session = Depends(get_db),
     ai_provider: AiProvider = Depends(get_ai_provider),
+    settings: Settings = Depends(get_app_settings),
     current_user: AuthenticatedUser | None = Depends(get_optional_current_user),
     x_ai_provider: str | None = Header(default=None, alias="X-AI-Provider"),
     x_ai_api_key: str | None = Header(default=None, alias="X-AI-Api-Key"),
     x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
 ) -> ConflictAdviceResponse:
-    provider_override, api_key_override = extract_byok_credentials(
-        x_ai_provider, x_ai_api_key, x_gemini_api_key
+    provider_override, api_key_override = resolve_effective_byok_credentials(
+        db,
+        current_user=current_user,
+        settings=settings,
+        x_ai_provider=x_ai_provider,
+        x_ai_api_key=x_ai_api_key,
+        x_gemini_api_key=x_gemini_api_key,
     )
     owner_uid = current_user.uid if current_user is not None else None
     try:
