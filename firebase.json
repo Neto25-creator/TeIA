@@ -2,10 +2,12 @@
   "auth": {
     "providers": {
       "googleSignIn": {
-        "oAuthBrandDisplayName": "Mapa Mental Vivo",
+        "oAuthBrandDisplayName": "Trama",
         "supportEmail": "muliternojr21@gmail.com",
         "authorizedRedirectUris": [
           "https://mapa-mental-vivo-en26.firebaseapp.com/__/auth/handler",
+          "https://trama-drab.vercel.app",
+          "https://trama-enios-projects-fc22e4a8.vercel.app",
           "http://localhost:5173"
         ]
       }
