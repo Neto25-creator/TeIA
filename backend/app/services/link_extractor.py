@@ -214,7 +214,7 @@ class LinkExtractor:
         )
 
         headers = {
-            "User-Agent": "MapaMentalVivoBot/0.1 (+https://github.com/mapa-mental-vivo)",
+            "User-Agent": "TramaBot/0.1 (+https://github.com/Neto25-creator/mapa-mental)",
             "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
         }
         timeout = httpx.Timeout(self.settings.link_timeout_seconds)

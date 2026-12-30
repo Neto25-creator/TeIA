@@ -1,0 +1,14 @@
+{
+  "auth": {
+    "providers": {
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Mapa Mental Vivo",
+        "supportEmail": "muliternojr21@gmail.com",
+        "authorizedRedirectUris": [
+          "https://mapa-mental-vivo-en26.firebaseapp.com/__/auth/handler",
+          "http://localhost:5173"
+        ]
+      }
+    }
+  }
+}

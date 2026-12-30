@@ -63,6 +63,16 @@ class NoteUpdate(BaseModel):
         return self
 
 
+class DecisionRecord(BaseModel):
+    """Registro histórico de contradição resolvida mantido na nota escolhida."""
+
+    discarded_note_id: str
+    discarded_title: str
+    discarded_summary: str | None = None
+    justification: str
+    decided_at: datetime
+
+
 class NoteRead(BaseModel):
     """Representação pública de uma nota (sem despejar embedding_json)."""
 
@@ -80,6 +90,8 @@ class NoteRead(BaseModel):
     status: NoteStatus
     error_message: str | None
     is_demo: bool
+    archived: bool = False
+    decisions: list[DecisionRecord] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 

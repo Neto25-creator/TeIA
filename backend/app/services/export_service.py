@@ -8,22 +8,39 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.db.models import Connection, ConnectionStatus, Note, utc_now
+from app.db.models import Connection, ConnectionStatus, Note, owner_filter, utc_now
 from app.schemas.common import ExportJsonResponse
 from app.schemas.connections import ConnectionRead
 from app.services.note_service import note_to_read
 
 
-def build_export_json(db: Session, *, settings: Settings) -> ExportJsonResponse:
-    """Exporta todas as notas e conexões não descartadas em JSON portátil."""
-    notes = list(db.scalars(select(Note).order_by(Note.created_at.asc())).all())
-    connections = list(
+def build_export_json(
+    db: Session,
+    *,
+    settings: Settings,
+    owner_uid: str | None = None,
+) -> ExportJsonResponse:
+    """Exporta todas as notas e conexões não descartadas do usuário em JSON portátil."""
+    notes = list(
         db.scalars(
-            select(Connection)
-            .where(Connection.status != ConnectionStatus.DISMISSED.value)
-            .order_by(Connection.created_at.asc())
+            select(Note)
+            .where(owner_filter(Note.owner_uid, owner_uid), Note.archived.is_(False))
+            .order_by(Note.created_at.asc())
         ).all()
     )
+    active_ids = {n.id for n in notes}
+    connections = [
+        conn
+        for conn in db.scalars(
+            select(Connection)
+            .where(
+                owner_filter(Connection.owner_uid, owner_uid),
+                Connection.status != ConnectionStatus.DISMISSED.value,
+            )
+            .order_by(Connection.created_at.asc())
+        ).all()
+        if conn.source_note_id in active_ids and conn.target_note_id in active_ids
+    ]
 
     return ExportJsonResponse(
         exported_at=utc_now(),
@@ -35,16 +52,28 @@ def build_export_json(db: Session, *, settings: Settings) -> ExportJsonResponse:
     )
 
 
-def build_export_markdown(db: Session) -> str:
-    """Exporta toda a base em documento Markdown legível organizado por tema."""
-    notes = list(db.scalars(select(Note).order_by(Note.created_at.asc())).all())
-    connections = list(
+def build_export_markdown(db: Session, *, owner_uid: str | None = None) -> str:
+    """Exporta toda a base do usuário em documento Markdown legível organizado por tema."""
+    notes = list(
         db.scalars(
-            select(Connection)
-            .where(Connection.status != ConnectionStatus.DISMISSED.value)
-            .order_by(Connection.created_at.asc())
+            select(Note)
+            .where(owner_filter(Note.owner_uid, owner_uid), Note.archived.is_(False))
+            .order_by(Note.created_at.asc())
         ).all()
     )
+    active_ids = {n.id for n in notes}
+    connections = [
+        conn
+        for conn in db.scalars(
+            select(Connection)
+            .where(
+                owner_filter(Connection.owner_uid, owner_uid),
+                Connection.status != ConnectionStatus.DISMISSED.value,
+            )
+            .order_by(Connection.created_at.asc())
+        ).all()
+        if conn.source_note_id in active_ids and conn.target_note_id in active_ids
+    ]
 
     notes_by_id = {n.id: n for n in notes}
     by_theme: dict[str, list[Note]] = defaultdict(list)
@@ -53,7 +82,7 @@ def build_export_markdown(db: Session) -> str:
         by_theme[theme].append(note)
 
     lines: list[str] = [
-        "# Mapa Mental Vivo — Exportação da Base de Conhecimento",
+        "# Trama — Exportação da Base de Conhecimento",
         "",
         f"- **Exportado em:** {utc_now().isoformat()}",
         f"- **Total de notas:** {len(notes)}",

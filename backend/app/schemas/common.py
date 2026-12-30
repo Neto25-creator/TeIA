@@ -18,6 +18,10 @@ class HealthResponse(BaseModel):
     notes_count: int
     open_conflicts: int
     demo_active: bool
+    free_notes_limit: int = 5
+    free_notes_remaining: int = 5
+    free_queries_limit: int = 10
+    free_queries_remaining: int = 10
 
 
 class DemoResetResponse(BaseModel):
@@ -25,6 +29,11 @@ class DemoResetResponse(BaseModel):
     notes_created: int
     connections_created: int
     contradictions_count: int
+
+
+class WorkspaceClearResponse(BaseModel):
+    status: Literal["cleared"]
+    notes_deleted: int
 
 
 class ExportJsonResponse(BaseModel):

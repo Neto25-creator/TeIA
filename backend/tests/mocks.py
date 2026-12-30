@@ -7,8 +7,11 @@ from collections.abc import Callable
 from app.ai.provider import AiProvider
 from app.ai.schemas import (
     CandidateNoteInput,
+    ConflictAdviceOutput,
+    ConflictOptionInput,
     NoteAnalysisOutput,
     NotePromptInput,
+    ProjectContextNoteInput,
     RagAnswerOutput,
     RagConflictContext,
     RagContextNote,
@@ -38,6 +41,7 @@ class MockAiProvider(AiProvider):
         self.analyze_calls = 0
         self.query_calls = 0
         self.last_api_key_override: str | None = None
+        self.last_provider_override: str | None = None
         self.last_candidates_seen: list[CandidateNoteInput] = []
         self.last_rag_context_seen: list[RagContextNote] = []
         self.last_rag_conflicts_seen: list[RagConflictContext] = []
@@ -48,9 +52,11 @@ class MockAiProvider(AiProvider):
         *,
         task_type: str = "RETRIEVAL_DOCUMENT",
         api_key_override: str | None = None,
+        provider_override: str | None = None,
     ) -> list[float]:
         self.embed_calls += 1
         self.last_api_key_override = api_key_override
+        self.last_provider_override = provider_override
         if self._embed_errors:
             raise self._embed_errors.pop(0)
         if self._embed_fn is not None:
@@ -63,9 +69,11 @@ class MockAiProvider(AiProvider):
         candidates: list[CandidateNoteInput],
         *,
         api_key_override: str | None = None,
+        provider_override: str | None = None,
     ) -> NoteAnalysisOutput:
         self.analyze_calls += 1
         self.last_api_key_override = api_key_override
+        self.last_provider_override = provider_override
         self.last_candidates_seen = list(candidates)
         if self._analyze_errors:
             raise self._analyze_errors.pop(0)
@@ -96,9 +104,11 @@ class MockAiProvider(AiProvider):
         conflicts: list[RagConflictContext],
         *,
         api_key_override: str | None = None,
+        provider_override: str | None = None,
     ) -> RagAnswerOutput:
         self.query_calls += 1
         self.last_api_key_override = api_key_override
+        self.last_provider_override = provider_override
         self.last_rag_context_seen = list(context_notes)
         self.last_rag_conflicts_seen = list(conflicts)
         if self._answer_fn is not None:
@@ -108,4 +118,26 @@ class MockAiProvider(AiProvider):
             resposta=f"Síntese baseada em {len(context_notes)} notas da sua memória.",
             notas_citadas=[n.id for n in context_notes[:2]],
             alertas_de_conflito=[c.justification for c in conflicts],
+        )
+
+    async def advise_conflict(
+        self,
+        option_a: ConflictOptionInput,
+        option_b: ConflictOptionInput,
+        conflict_justification: str,
+        project_notes: list[ProjectContextNoteInput],
+        *,
+        api_key_override: str | None = None,
+        provider_override: str | None = None,
+    ) -> ConflictAdviceOutput:
+        self.last_api_key_override = api_key_override
+        self.last_provider_override = provider_override
+        return ConflictAdviceOutput(
+            opcao_recomendada="B",
+            justificativa=(
+                f"A Opção B ('{option_b.title}') está mais alinhada com as "
+                f"{len(project_notes)} demais notas ativas do projeto."
+            ),
+            pontos_de_atencao=f"Ao descartar '{option_a.title}', revise eventuais dependências antigas.",
+            notas_de_apoio=[n.id for n in project_notes[:2]],
         )

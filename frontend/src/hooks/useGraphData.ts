@@ -7,19 +7,28 @@ import type {
   NoteUpdatePayload,
 } from '@/types/api'
 
-export function useHealthQuery() {
+export interface ScopedQueryOptions {
+  enabled?: boolean
+  ownerUid?: string | null
+}
+
+export function useHealthQuery(options: ScopedQueryOptions = {}) {
+  const { enabled = true, ownerUid = null } = options
   return useQuery({
-    queryKey: ['health'],
+    queryKey: ['health', ownerUid ?? 'anon'],
     queryFn: ({ signal }) => apiClient.getHealth(signal),
+    enabled,
     retry: 2,
     staleTime: 30_000,
   })
 }
 
-export function useGraphQuery(includeResolved = false) {
+export function useGraphQuery(includeResolved = false, options: ScopedQueryOptions = {}) {
+  const { enabled = true, ownerUid = null } = options
   return useQuery({
-    queryKey: ['graph', { includeResolved }],
+    queryKey: ['graph', ownerUid ?? 'anon', { includeResolved }],
     queryFn: ({ signal }) => apiClient.getGraph(includeResolved, signal),
+    enabled,
     staleTime: 10_000,
   })
 }
@@ -111,6 +120,18 @@ export function useResetDemoMutation() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: () => apiClient.resetDemo(),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['graph'] })
+      void queryClient.invalidateQueries({ queryKey: ['note'] })
+      void queryClient.invalidateQueries({ queryKey: ['health'] })
+    },
+  })
+}
+
+export function useClearWorkspaceMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => apiClient.clearWorkspace(),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['graph'] })
       void queryClient.invalidateQueries({ queryKey: ['note'] })

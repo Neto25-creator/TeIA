@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import ForceGraph2D, { type ForceGraphMethods, type LinkObject, type NodeObject } from 'react-force-graph-2d'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ReactFlow,
+  ReactFlowProvider,
+  useNodesState,
+  useReactFlow,
+  type EdgeTypes,
+  type NodeTypes,
+  type OnNodesChange,
+} from '@xyflow/react'
+import '@xyflow/react/dist/style.css'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   Cancel01Icon,
@@ -7,6 +16,7 @@ import {
   Delete02Icon,
   FilterIcon,
   FocusPointIcon,
+  GridViewIcon,
   Maximize01Icon,
   Settings01Icon,
   ZoomInAreaIcon,
@@ -14,6 +24,26 @@ import {
 } from '@hugeicons/core-free-icons'
 
 import { ConnectionTypeIndicator } from '@/components/common/StatusIndicator'
+import { MindMapEdge, type MindMapFlowEdge } from '@/components/graph/MindMapEdge'
+import {
+  MindMapHighlightContext,
+  type MindMapHighlightState,
+} from '@/components/graph/MindMapHighlightContext'
+import {
+  NoteCardNode,
+  ThemeIslandNode,
+  type NoteCardFlowNode,
+  type ThemeIslandFlowNode,
+} from '@/components/graph/MindMapNodes'
+import {
+  CARD_HEIGHT,
+  CARD_WIDTH,
+  computeThemeIslandLayout,
+  getNoteAccentColor,
+  ISLAND_HEADER_H,
+  pickBestHandles,
+  resolveNonOverlappingLayout,
+} from '@/components/graph/mindmapLayout'
 import {
   GlassButton,
   GlassButtonGroup,
@@ -42,53 +72,32 @@ import {
   GlassPopoverTitle,
   GlassPopoverTrigger,
 } from '@/components/liquid-glass/glass-popover'
+import { useDesktopControlSize } from '@/hooks/useDesktopControlSize'
 import type { GraphFiltersState, NodeColorMode } from '@/hooks/useGraphFilters'
 import type { AppTheme } from '@/hooks/useTheme'
 import type { ConnectionRead, ConnectionType, NoteRead, SourceType } from '@/types/api'
 
-interface GraphNodeDatum extends NodeObject {
-  id: string
-  note: NoteRead
+type AnyFlowNode = ThemeIslandFlowNode | NoteCardFlowNode
+
+const NODE_TYPES: NodeTypes = {
+  themeIsland: ThemeIslandNode,
+  noteCard: NoteCardNode,
 }
 
-interface GraphLinkDatum extends LinkObject {
-  id: string
-  source: string | GraphNodeDatum
-  target: string | GraphNodeDatum
-  connection: ConnectionRead
+const EDGE_TYPES: EdgeTypes = {
+  mindmapEdge: MindMapEdge,
 }
 
-const THEME_PALETTE_DARK = [
-  '#5aa8ff',
-  '#4fd6a0',
-  '#f2c27b',
-  '#c69cff',
-  '#64d8cb',
-  '#ff9f7a',
-]
+const FIT_VIEW_PADDING = {
+  top: '86px',
+  right: '40px',
+  bottom: '84px',
+  left: '40px',
+} as const
 
-const THEME_PALETTE_LIGHT = [
-  '#1b5bcc',
-  '#007044',
-  '#954f00',
-  '#6d3ec9',
-  '#0f766e',
-  '#c2410c',
-]
-
-function hashIndex(text: string, modulo: number): number {
-  let hash = 0
-  for (let i = 0; i < text.length; i += 1) {
-    hash = (hash * 31 + text.charCodeAt(i)) >>> 0
-  }
-  return hash % modulo
-}
-
-function getEndpointId(endpoint: string | number | GraphNodeDatum | undefined): string {
-  if (typeof endpoint === 'string') return endpoint
-  if (typeof endpoint === 'number') return String(endpoint)
-  return endpoint?.id ?? ''
-}
+const FIT_VIEW_OPTIONS = {
+  padding: FIT_VIEW_PADDING,
+} as const
 
 export interface KnowledgeGraphCanvasProps {
   nodes: NoteRead[]
@@ -100,6 +109,8 @@ export interface KnowledgeGraphCanvasProps {
   selectedEdge: ConnectionRead | null
   filters: GraphFiltersState
   onSelectNote: (noteId: string) => void
+  onEditNote: (noteId: string) => void
+  onDeleteNote: (note: NoteRead) => void
   onSelectEdge: (edge: ConnectionRead | null) => void
   onConfirmEdge: (connectionId: string) => void
   onDeleteEdge: (connectionId: string) => void
@@ -113,7 +124,7 @@ export interface KnowledgeGraphCanvasProps {
   onClearThemeFilter: () => void
 }
 
-export function KnowledgeGraphCanvas({
+function MindMapCanvasInner({
   nodes,
   edges,
   conflictedNodeIds,
@@ -123,6 +134,8 @@ export function KnowledgeGraphCanvas({
   selectedEdge,
   filters,
   onSelectNote,
+  onEditNote,
+  onDeleteNote,
   onSelectEdge,
   onConfirmEdge,
   onDeleteEdge,
@@ -135,63 +148,62 @@ export function KnowledgeGraphCanvas({
   onChangeOnlyContradictions,
   onClearThemeFilter,
 }: KnowledgeGraphCanvasProps) {
-  const containerRef = useRef<HTMLDivElement>(null)
-  const fgRef = useRef<ForceGraphMethods<GraphNodeDatum, GraphLinkDatum> | undefined>(undefined)
-  const [size, setSize] = useState({ width: 800, height: 520 })
+  const { controlSize } = useDesktopControlSize()
+  const reactFlow = useReactFlow<AnyFlowNode, MindMapFlowEdge>()
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null)
-  const [pulsePhase, setPulsePhase] = useState(0)
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null)
+  const [openCardMenuId, setOpenCardMenuId] = useState<string | null>(null)
+  const hoverClearTimerRef = useRef<number | null>(null)
+  // Posições customizadas ao arrastar ilhas inteiras (absolutas) ou cards internos (relativas à ilha)
+  const [manualIslandPositions, setManualIslandPositions] = useState<
+    Record<string, { x: number; y: number }>
+  >({})
+  const [manualCardRelPositions, setManualCardRelPositions] = useState<
+    Record<string, { x: number; y: number }>
+  >({})
+  const containerRef = useRef<HTMLDivElement>(null)
+  const hasFittedRef = useRef(false)
+  const lastContainerSizeRef = useRef<{ width: number; height: number } | null>(null)
+  // Preserva dimensões já medidas pelo React Flow para que atualizações reais de nós nunca pisquem
+  const measuredRef = useRef<Map<string, { width: number; height: number }>>(new Map())
 
-  const prefersReducedMotion = useMemo(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return false
-    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  }, [])
-
-  // Redimensiona o Canvas 2D conforme o container do palco
   useEffect(() => {
-    const el = containerRef.current
-    if (!el) return
-    const updateSize = () => {
-      const rect = el.getBoundingClientRect()
-      if (rect.width > 0 && rect.height > 0) {
-        setSize({ width: Math.floor(rect.width), height: Math.floor(rect.height) })
+    return () => {
+      if (hoverClearTimerRef.current !== null) {
+        window.clearTimeout(hoverClearTimerRef.current)
       }
     }
-    updateSize()
-    const observer = new ResizeObserver(updateSize)
-    observer.observe(el)
-    return () => observer.disconnect()
   }, [])
 
-  // Anel pulsante discreto apenas quando há nós em pending/processing e movimento liberado
-  const hasProcessingNode = useMemo(
-    () => nodes.some((n) => n.status === 'pending' || n.status === 'processing'),
-    [nodes],
-  )
-
-  useEffect(() => {
-    if (!hasProcessingNode || prefersReducedMotion) return
-    let rafId = 0
-    const tick = (t: number) => {
-      setPulsePhase((t / 900) % 1)
-      rafId = requestAnimationFrame(tick)
+  const handleNodeHoverEnter = useCallback((nodeId: string) => {
+    if (hoverClearTimerRef.current !== null) {
+      window.clearTimeout(hoverClearTimerRef.current)
+      hoverClearTimerRef.current = null
     }
-    rafId = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(rafId)
-  }, [hasProcessingNode, prefersReducedMotion])
+    setHoveredNodeId((prev) => (prev === nodeId ? prev : nodeId))
+  }, [])
+
+  const handleNodeHoverLeave = useCallback(() => {
+    if (hoverClearTimerRef.current !== null) {
+      window.clearTimeout(hoverClearTimerRef.current)
+    }
+    hoverClearTimerRef.current = window.setTimeout(() => {
+      hoverClearTimerRef.current = null
+      setHoveredNodeId(null)
+    }, 60)
+  }, [])
 
   const notesById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes])
 
-  const graphData = useMemo(
-    () => ({
-      nodes: nodes.map((note) => ({ id: note.id, note })),
-      links: edges.map((connection) => ({
-        id: connection.id,
-        source: connection.source_note_id,
-        target: connection.target_note_id,
-        connection,
-      })),
-    }),
-    [nodes, edges],
+  const baseLayout = useMemo(
+    () => computeThemeIslandLayout(nodes, theme, edges),
+    [nodes, theme, edges],
+  )
+
+  // Garante que novos cards e novas ilhas nunca nasçam sobrepostos a ilhas ou cards já existentes
+  const layout = useMemo(
+    () => resolveNonOverlappingLayout(baseLayout, manualIslandPositions, manualCardRelPositions),
+    [baseLayout, manualIslandPositions, manualCardRelPositions],
   )
 
   // Conjunto de foco: nó em hover, selecionado ou citações do RAG + vizinhança de 1 salto
@@ -217,302 +229,332 @@ export function KnowledgeGraphCanvas({
 
   const hasFocus = focusNodeIds.size > 0
 
-  const colors = useMemo(() => {
-    const dark = theme === 'dark'
-    return {
-      brand: '#3291ff',
-      complement: dark ? '#4fd6a0' : '#007044',
-      thematic: dark ? '#7cb0ff' : '#1b5bcc',
-      evolution: dark ? '#f2c27b' : '#954f00',
-      contradiction: dark ? '#f58aa6' : '#b4234a',
-      label: dark ? '#f4f4f5' : '#0b0b0c',
-      labelBg: dark ? 'rgba(13, 14, 16, 0.82)' : 'rgba(255, 255, 255, 0.86)',
-      palette: dark ? THEME_PALETTE_DARK : THEME_PALETTE_LIGHT,
+  // Fecha menu rápido do card ao apertar Escape ou clicar fora
+  useEffect(() => {
+    if (!openCardMenuId) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenCardMenuId(null)
     }
-  }, [theme])
-
-  const getNodeColor = useCallback(
-    (note: NoteRead) => {
-      if (filters.colorBy === 'source_type') {
-        if (note.source_type === 'code') return colors.evolution
-        if (note.source_type === 'link') return colors.thematic
-        return colors.complement
-      }
-      const key = note.primary_theme || 'Sem tema'
-      return colors.palette[hashIndex(key, colors.palette.length)]
-    },
-    [filters.colorBy, colors],
-  )
-
-  const getEdgeColor = useCallback(
-    (type: ConnectionType) => {
-      if (type === 'complement') return colors.complement
-      if (type === 'thematic') return colors.thematic
-      if (type === 'evolution') return colors.evolution
-      return colors.contradiction
-    },
-    [colors],
-  )
-
-  const handleZoomIn = () => {
-    const fg = fgRef.current
-    if (!fg) return
-    const current = fg.zoom()
-    fg.zoom(current * 1.3, 240)
-  }
-
-  const handleZoomOut = () => {
-    const fg = fgRef.current
-    if (!fg) return
-    const current = fg.zoom()
-    fg.zoom(Math.max(0.35, current / 1.3), 240)
-  }
-
-  const handleFitAll = () => {
-    fgRef.current?.zoomToFit(320, 60)
-  }
-
-  const handleCenterSelected = () => {
-    if (!selectedNoteId || !fgRef.current) return
-    const target = graphData.nodes.find((n) => n.id === selectedNoteId) as
-      | (GraphNodeDatum & { x?: number; y?: number })
-      | undefined
-    if (target && typeof target.x === 'number' && typeof target.y === 'number') {
-      fgRef.current.centerAt(target.x, target.y, 320)
-      fgRef.current.zoom(2.2, 320)
+    const onPointer = () => setOpenCardMenuId(null)
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('pointerdown', onPointer)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('pointerdown', onPointer)
     }
-  }
+  }, [openCardMenuId])
 
-  const drawNode = useCallback(
-    (nodeObj: GraphNodeDatum, ctx: CanvasRenderingContext2D, globalScale: number) => {
-      const note = nodeObj.note
-      const x = nodeObj.x ?? 0
-      const y = nodeObj.y ?? 0
-      const isSelected = note.id === selectedNoteId
-      const isRagCited = highlightedNoteIds.has(note.id)
-      const isHovered = note.id === hoveredNodeId
-      const isConflicted = conflictedNodeIds.has(note.id)
-      const isProcessing = note.status === 'pending' || note.status === 'processing'
-      const dimmed = hasFocus && !focusNodeIds.has(note.id)
-
-      const radius = isSelected || isRagCited ? 7.5 : isHovered ? 6.8 : 5.6
-      const fill = getNodeColor(note)
-
-      ctx.save()
-      ctx.globalAlpha = dimmed ? 0.18 : 1
-
-      // Halo pulsante para notas na fila/analisando
-      if (isProcessing && !prefersReducedMotion) {
-        const ringRadius = radius + 3 + pulsePhase * 7
-        ctx.beginPath()
-        ctx.arc(x, y, ringRadius, 0, Math.PI * 2)
-        ctx.strokeStyle = colors.evolution
-        ctx.lineWidth = 1.4 / globalScale
-        ctx.globalAlpha = (1 - pulsePhase) * 0.65
-        ctx.stroke()
-        ctx.globalAlpha = dimmed ? 0.18 : 1
-      }
-
-      // Contorno luminoso quando selecionado ou citado no RAG
-      if (isSelected || isRagCited) {
-        ctx.beginPath()
-        ctx.arc(x, y, radius + 3.2, 0, Math.PI * 2)
-        ctx.strokeStyle = colors.brand
-        ctx.lineWidth = 2 / globalScale
-        ctx.stroke()
-      }
-
-      // Contorno carmim para nós com contradição aberta
-      if (isConflicted) {
-        ctx.beginPath()
-        ctx.arc(x, y, radius + 1.8, 0, Math.PI * 2)
-        ctx.strokeStyle = colors.contradiction
-        ctx.lineWidth = 1.6 / globalScale
-        ctx.stroke()
-      }
-
-      // Corpo do nó
-      ctx.beginPath()
-      ctx.arc(x, y, radius, 0, Math.PI * 2)
-      ctx.fillStyle = fill
-      ctx.fill()
-
-      // Rótulo legível conforme zoom, hover, seleção ou toggle
-      const shouldDrawLabel =
-        isSelected ||
-        isHovered ||
-        isRagCited ||
-        (filters.showLabels && globalScale >= 0.85)
-
-      if (shouldDrawLabel && !dimmed) {
-        const label = note.title.length > 32 ? `${note.title.slice(0, 31)}…` : note.title
-        const fontSize = Math.max(10, 12 / globalScale)
-        ctx.font = `500 ${fontSize}px Geist, ui-sans-serif, system-ui, sans-serif`
-        const textWidth = ctx.measureText(label).width
-        const padX = 5 / globalScale
-        const padY = 2.5 / globalScale
-        const boxY = y + radius + 4 / globalScale
-
-        ctx.fillStyle = colors.labelBg
-        ctx.beginPath()
-        ctx.roundRect(
-          x - textWidth / 2 - padX,
-          boxY,
-          textWidth + padX * 2,
-          fontSize + padY * 2,
-          4 / globalScale,
-        )
-        ctx.fill()
-
-        ctx.textAlign = 'center'
-        ctx.textBaseline = 'top'
-        ctx.fillStyle = colors.label
-        ctx.fillText(label, x, boxY + padY)
-      }
-
-      ctx.restore()
-    },
-    [
-      selectedNoteId,
-      highlightedNoteIds,
-      hoveredNodeId,
-      conflictedNodeIds,
+  const highlightState = useMemo<MindMapHighlightState>(
+    () => ({
+      theme,
       hasFocus,
       focusNodeIds,
-      getNodeColor,
-      prefersReducedMotion,
-      pulsePhase,
-      colors,
+      selectedNoteId,
+      selectedEdgeId: selectedEdge?.id ?? null,
+      hoveredEdgeId,
+      openCardMenuId,
+      highlightedNoteIds,
+      conflictedNodeIds,
+      showSummary: filters.showLabels,
+      onToggleCardMenu: setOpenCardMenuId,
+      onEditNote,
+      onDeleteNote,
+    }),
+    [
+      theme,
+      hasFocus,
+      focusNodeIds,
+      selectedNoteId,
+      selectedEdge?.id,
+      hoveredEdgeId,
+      openCardMenuId,
+      highlightedNoteIds,
+      conflictedNodeIds,
       filters.showLabels,
+      onEditNote,
+      onDeleteNote,
     ],
   )
 
-  const drawLink = useCallback(
-    (linkObj: GraphLinkDatum, ctx: CanvasRenderingContext2D, globalScale: number) => {
-      const conn = linkObj.connection
-      const src = linkObj.source as GraphNodeDatum & { x?: number; y?: number }
-      const tgt = linkObj.target as GraphNodeDatum & { x?: number; y?: number }
-      if (
-        typeof src?.x !== 'number' ||
-        typeof src?.y !== 'number' ||
-        typeof tgt?.x !== 'number' ||
-        typeof tgt?.y !== 'number'
-      ) {
-        return
-      }
-
-      const srcId = getEndpointId(linkObj.source)
-      const tgtId = getEndpointId(linkObj.target)
-      const isSelected = selectedEdge?.id === conn.id
-      const inFocus =
-        !hasFocus || (focusNodeIds.has(srcId) && focusNodeIds.has(tgtId)) || isSelected
-
-      const baseWidth = 1.1 + conn.confidence * 1.9
-      const lineWidth = (isSelected ? baseWidth + 1.2 : baseWidth) / globalScale
-      const stroke = getEdgeColor(conn.type)
-
-      ctx.save()
-      ctx.globalAlpha = inFocus ? (isSelected ? 0.98 : 0.78) : 0.14
-      ctx.strokeStyle = stroke
-      ctx.lineWidth = lineWidth
-
-      if (conn.type === 'contradiction') {
-        ctx.setLineDash([6 / globalScale, 4 / globalScale])
-      }
-
-      ctx.beginPath()
-      ctx.moveTo(src.x, src.y)
-      ctx.lineTo(tgt.x, tgt.y)
-      ctx.stroke()
-
-      // Seta direcional discreta para relações de Evolução (antiga -> nova)
-      if (conn.type === 'evolution' && inFocus) {
-        ctx.setLineDash([])
-        const angle = Math.atan2(tgt.y - src.y, tgt.x - src.x)
-        const arrowLen = 6 / globalScale
-        const tipX = tgt.x - Math.cos(angle) * 9
-        const tipY = tgt.y - Math.sin(angle) * 9
-        ctx.beginPath()
-        ctx.moveTo(tipX, tipY)
-        ctx.lineTo(
-          tipX - arrowLen * Math.cos(angle - Math.PI / 6),
-          tipY - arrowLen * Math.sin(angle - Math.PI / 6),
-        )
-        ctx.lineTo(
-          tipX - arrowLen * Math.cos(angle + Math.PI / 6),
-          tipY - arrowLen * Math.sin(angle + Math.PI / 6),
-        )
-        ctx.closePath()
-        ctx.fillStyle = stroke
-        ctx.fill()
-      }
-
-      ctx.restore()
-    },
-    [selectedEdge, hasFocus, focusNodeIds, getEdgeColor],
+  const islandsById = useMemo(
+    () => new Map(layout.islands.map((island) => [island.id, island])),
+    [layout.islands],
   )
+
+  const flowNodes = useMemo<AnyFlowNode[]>(() => {
+    const noteIdsByTheme = new Map<string, string[]>()
+    for (const note of nodes) {
+      const key = note.primary_theme || 'Sem tema'
+      const list = noteIdsByTheme.get(key)
+      if (list) list.push(note.id)
+      else noteIdsByTheme.set(key, [note.id])
+    }
+
+    const islandNodes: ThemeIslandFlowNode[] = layout.islands.map((island) => {
+      const measured = measuredRef.current.get(island.id)
+      return {
+        id: island.id,
+        type: 'themeIsland',
+        position: { x: island.x, y: island.y },
+        style: { width: island.width, height: island.height },
+        initialWidth: island.width,
+        initialHeight: island.height,
+        ...(measured ? { measured } : {}),
+        draggable: true,
+        selectable: false,
+        focusable: false,
+        zIndex: 0,
+        data: {
+          themeName: island.themeName,
+          noteCount: island.noteCount,
+          noteIds: noteIdsByTheme.get(island.themeName) ?? [],
+          accentColor: island.accentColor,
+        },
+      }
+    })
+
+    const cardNodes: NoteCardFlowNode[] = nodes.map((note) => {
+      const placement = layout.cards.get(note.id)
+      const relPos = placement
+        ? { x: placement.relX, y: placement.relY }
+        : { x: 20, y: ISLAND_HEADER_H }
+      const measured = measuredRef.current.get(note.id)
+      const width = placement?.width ?? CARD_WIDTH
+      const height = placement?.height ?? CARD_HEIGHT
+      const parentIsland = placement ? islandsById.get(placement.islandId) : undefined
+      const pad = 16
+      const extent: [[number, number], [number, number]] | 'parent' = parentIsland
+        ? [
+            [pad, ISLAND_HEADER_H - 4],
+            [
+              Math.max(pad + width, parentIsland.width - pad),
+              Math.max(ISLAND_HEADER_H + height, parentIsland.height - pad),
+            ],
+          ]
+        : 'parent'
+
+      return {
+        id: note.id,
+        type: 'noteCard',
+        parentId: placement?.islandId,
+        extent,
+        position: relPos,
+        initialWidth: width,
+        initialHeight: height,
+        ...(measured ? { measured } : {}),
+        draggable: true,
+        selectable: true,
+        zIndex: 10,
+        data: {
+          note,
+          accentColor: getNoteAccentColor(note, filters.colorBy, theme),
+          width,
+          degree: placement?.degree ?? 0,
+          tier: placement?.tier ?? 'standard',
+        },
+      }
+    })
+
+    return [...islandNodes, ...cardNodes]
+  }, [layout.islands, layout.cards, islandsById, nodes, filters.colorBy, theme])
+
+  // Estado local de nós garante arraste 100% nativo a 60–144Hz sem recalcular layout a cada pixel
+  const [renderNodes, setRenderNodes, onRenderNodesChange] = useNodesState<AnyFlowNode>(flowNodes)
+  useEffect(() => {
+    setRenderNodes(flowNodes)
+  }, [flowNodes, setRenderNodes])
+
+  const flowEdges = useMemo<MindMapFlowEdge[]>(() => {
+    return edges.map((conn) => {
+      const srcPlacement = layout.cards.get(conn.source_note_id)
+      const tgtPlacement = layout.cards.get(conn.target_note_id)
+      const srcPos = srcPlacement ? { x: srcPlacement.x, y: srcPlacement.y } : { x: 0, y: 0 }
+      const tgtPos = tgtPlacement ? { x: tgtPlacement.x, y: tgtPlacement.y } : { x: 0, y: 0 }
+      const { sourceHandle, targetHandle } = pickBestHandles(srcPos, tgtPos)
+
+      return {
+        id: conn.id,
+        type: 'mindmapEdge',
+        source: conn.source_note_id,
+        target: conn.target_note_id,
+        sourceHandle,
+        targetHandle,
+        zIndex: 4,
+        data: {
+          connection: conn,
+        },
+      }
+    })
+  }, [edges, layout.cards])
+
+  // Enquadra todas as ilhas uma única vez na primeira carga de notas
+  useEffect(() => {
+    if (nodes.length === 0 || hasFittedRef.current) return
+    hasFittedRef.current = true
+    const raf = window.requestAnimationFrame(() => {
+      void reactFlow.fitView({ padding: FIT_VIEW_PADDING, duration: 280 })
+    })
+    return () => window.cancelAnimationFrame(raf)
+  }, [nodes.length, reactFlow])
+
+  // Re-enquadra apenas quando o tamanho real do palco mudar (nunca ao alternar filtros)
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    let timer = 0
+    const observer = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect
+      if (!rect) return
+      const width = Math.round(rect.width)
+      const height = Math.round(rect.height)
+      if (width === 0 || height === 0) return
+
+      const prev = lastContainerSizeRef.current
+      lastContainerSizeRef.current = { width, height }
+      if (!prev || (prev.width === width && prev.height === height)) return
+
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        window.requestAnimationFrame(() => {
+          void reactFlow.fitView({ padding: FIT_VIEW_PADDING, duration: 180 })
+        })
+      }, 140)
+    })
+    observer.observe(el)
+    return () => {
+      window.clearTimeout(timer)
+      observer.disconnect()
+    }
+  }, [reactFlow])
+
+  const handleNodesChange: OnNodesChange<AnyFlowNode> = useCallback(
+    (changes) => {
+      onRenderNodesChange(changes)
+
+      const dimensionChanges = changes.getByType('dimensions')
+      for (const change of dimensionChanges) {
+        if (change.dimensions && change.dimensions.width > 0 && change.dimensions.height > 0) {
+          measuredRef.current.set(change.id, {
+            width: change.dimensions.width,
+            height: change.dimensions.height,
+          })
+        }
+      }
+
+      const positionChanges = changes.getByType('position')
+      if (positionChanges.length === 0) return
+
+      // Só consolida no layout anti-sobreposição ao concluir o arraste (dragging === false)
+      const islandUpdates: Record<string, { x: number; y: number }> = {}
+      const cardUpdates: Record<string, { x: number; y: number }> = {}
+      for (const change of positionChanges) {
+        if (!change.position || change.dragging) continue
+        if (change.id.startsWith('island:')) {
+          islandUpdates[change.id] = { x: change.position.x, y: change.position.y }
+        } else {
+          cardUpdates[change.id] = { x: change.position.x, y: change.position.y }
+        }
+      }
+      if (Object.keys(islandUpdates).length > 0) {
+        setManualIslandPositions((prev) => ({ ...prev, ...islandUpdates }))
+      }
+      if (Object.keys(cardUpdates).length > 0) {
+        setManualCardRelPositions((prev) => ({ ...prev, ...cardUpdates }))
+      }
+    },
+    [onRenderNodesChange],
+  )
+
+  const handleZoomIn = () => {
+    void reactFlow.zoomIn({ duration: 220 })
+  }
+
+  const handleZoomOut = () => {
+    void reactFlow.zoomOut({ duration: 220 })
+  }
+
+  const handleFitAll = () => {
+    void reactFlow.fitView({ padding: FIT_VIEW_PADDING, duration: 300 })
+  }
+
+  const handleReorganize = () => {
+    setManualIslandPositions({})
+    setManualCardRelPositions({})
+    window.requestAnimationFrame(() => {
+      void reactFlow.fitView({ padding: FIT_VIEW_PADDING, duration: 320 })
+    })
+  }
+
+  const handleCenterSelected = () => {
+    if (!selectedNoteId) return
+    const placement = layout.cards.get(selectedNoteId)
+    if (!placement) return
+    void reactFlow.setCenter(
+      placement.x + placement.width / 2,
+      placement.y + placement.height / 2,
+      {
+        zoom: 1.15,
+        duration: 300,
+      },
+    )
+  }
 
   const selectedSourceNote = selectedEdge ? notesById.get(selectedEdge.source_note_id) : null
   const selectedTargetNote = selectedEdge ? notesById.get(selectedEdge.target_note_id) : null
 
   return (
     <div ref={containerRef} className="relative h-full w-full overflow-hidden">
-      <ForceGraph2D
-        ref={fgRef}
-        width={size.width}
-        height={size.height}
-        graphData={graphData}
-        backgroundColor="rgba(0,0,0,0)"
-        nodeId="id"
-        nodeCanvasObject={drawNode}
-        nodePointerAreaPaint={(nodeObj, color, ctx) => {
-          const n = nodeObj as GraphNodeDatum & { x?: number; y?: number }
-          ctx.fillStyle = color
-          ctx.beginPath()
-          ctx.arc(n.x ?? 0, n.y ?? 0, 11, 0, Math.PI * 2)
-          ctx.fill()
-        }}
-        linkCanvasObject={drawLink}
-        linkPointerAreaPaint={(linkObj, color, ctx) => {
-          const l = linkObj as GraphLinkDatum
-          const s = l.source as { x?: number; y?: number }
-          const t = l.target as { x?: number; y?: number }
-          if (typeof s?.x !== 'number' || typeof t?.x !== 'number') return
-          ctx.strokeStyle = color
-          ctx.lineWidth = 8
-          ctx.beginPath()
-          ctx.moveTo(s.x, s.y ?? 0)
-          ctx.lineTo(t.x, t.y ?? 0)
-          ctx.stroke()
-        }}
-        onNodeClick={(nodeObj) => {
-          const n = nodeObj as GraphNodeDatum
-          onSelectEdge(null)
-          onSelectNote(n.id)
-        }}
-        onNodeHover={(nodeObj) => {
-          const n = nodeObj as GraphNodeDatum | null
-          setHoveredNodeId(n ? n.id : null)
-        }}
-        onLinkClick={(linkObj) => {
-          const l = linkObj as GraphLinkDatum
-          onSelectEdge(l.connection)
-        }}
-        onBackgroundClick={() => {
-          onSelectEdge(null)
-        }}
-        cooldownTicks={120}
-        d3AlphaDecay={0.03}
-        d3VelocityDecay={0.32}
-      />
+      <div className="h-full w-full" data-glass-skip="">
+        <MindMapHighlightContext.Provider value={highlightState}>
+          <ReactFlow
+            nodes={renderNodes}
+            edges={flowEdges}
+          nodeTypes={NODE_TYPES}
+          edgeTypes={EDGE_TYPES}
+          onNodesChange={handleNodesChange}
+          onNodeClick={(_event, node) => {
+            setOpenCardMenuId(null)
+            if (node.type === 'noteCard') {
+              onSelectEdge(null)
+              onSelectNote(node.id)
+            }
+          }}
+          onNodeMouseEnter={(_event, node) => {
+            if (node.type === 'noteCard') handleNodeHoverEnter(node.id)
+          }}
+          onNodeMouseLeave={(_event, node) => {
+            if (node.type === 'noteCard') handleNodeHoverLeave()
+          }}
+          onEdgeClick={(_event, edge) => {
+            if (edge.data?.connection) {
+              onSelectEdge(edge.data.connection)
+            }
+          }}
+          onEdgeMouseEnter={(_event, edge) => setHoveredEdgeId(edge.id)}
+          onEdgeMouseLeave={() => setHoveredEdgeId(null)}
+          onPaneClick={() => {
+            setOpenCardMenuId(null)
+            onSelectEdge(null)
+          }}
+          minZoom={0.32}
+          maxZoom={1.75}
+          fitView
+          fitViewOptions={FIT_VIEW_OPTIONS}
+          proOptions={{ hideAttribution: true }}
+          nodesConnectable={false}
+          elementsSelectable
+            className="!bg-transparent"
+          />
+        </MindMapHighlightContext.Provider>
+      </div>
 
-      {/* Pill discreta quando há filtro de tema ativo */}
+      {/* Pill discreta quando há filtro de tema ativo (abaixo das ilhas do topo) */}
       {filters.themeFilter && (
-        <div className="pointer-events-auto absolute top-12 right-4 z-20 2xl:top-4">
+        <div className="pointer-events-auto absolute top-18 right-4 z-20">
           <button
             type="button"
             onClick={onClearThemeFilter}
-            className="press inline-flex max-w-[260px] items-center gap-1.5 rounded-full border border-border-strong bg-surface/90 px-3 py-1 font-mono text-caption text-foreground shadow-sm"
+            className="press inline-flex max-w-[260px] items-center gap-1.5 rounded-full border border-border-strong bg-surface/80 px-3 py-1 font-mono text-caption text-foreground shadow-sm backdrop-blur-md"
           >
             <span className="truncate">Tema: {filters.themeFilter}</span>
             <span aria-hidden>×</span>
@@ -520,10 +562,10 @@ export function KnowledgeGraphCanvas({
         </div>
       )}
 
-      {/* Card flutuante de Aresta Selecionada — GlassCard live sobre o canvas (Plano 05 Seção 4A) */}
+      {/* Card flutuante de Aresta Selecionada — GlassCard sobre o mapa (abaixo do título do topo) */}
       {selectedEdge && (
-        <div className="pointer-events-auto absolute top-4 left-4 z-20 w-[min(360px,calc(100%-32px))]">
-          <GlassCard live className="max-h-[calc(100dvh-210px)] overflow-y-auto p-4">
+        <div className="pointer-events-auto absolute top-16 left-4 z-20 w-[min(380px,calc(100%-32px))]">
+          <GlassCard className="p-4">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2">
                 <ConnectionTypeIndicator type={selectedEdge.type} />
@@ -587,13 +629,9 @@ export function KnowledgeGraphCanvas({
         </div>
       )}
 
-      {/* Dock flutuante inferior esquerdo — material="clear" refratando o grafo, linha única 48px */}
-      <div className="pointer-events-none absolute right-4 bottom-4 left-4 z-20 flex flex-wrap items-center gap-2 [&>*]:pointer-events-auto">
-        <GlassButtonGroup
-          size="lg"
-          material="clear"
-          aria-label="Controles do grafo"
-        >
+      {/* Dock flutuante inferior esquerdo — material="clear" refratando o mapa, altura nativa (40px notebooks / 48px 1920+) */}
+      <div className="pointer-events-none absolute right-3 bottom-3 left-3 z-20 flex flex-wrap items-center gap-2 2xl:right-4 2xl:bottom-4 2xl:left-4 [&>*]:pointer-events-auto">
+        <GlassButtonGroup size={controlSize} material="clear" aria-label="Controles do mapa">
           <GlassButtonGroupItem aria-label="Aumentar zoom" onClick={handleZoomIn}>
             <HugeiconsIcon icon={ZoomInAreaIcon} />
           </GlassButtonGroupItem>
@@ -602,6 +640,13 @@ export function KnowledgeGraphCanvas({
           </GlassButtonGroupItem>
           <GlassButtonGroupItem aria-label="Enquadrar tudo" onClick={handleFitAll}>
             <HugeiconsIcon icon={Maximize01Icon} />
+          </GlassButtonGroupItem>
+          <GlassButtonGroupItem
+            aria-label="Organizar ilhas por tema"
+            title="Organizar ilhas por tema"
+            onClick={handleReorganize}
+          >
+            <HugeiconsIcon icon={GridViewIcon} />
           </GlassButtonGroupItem>
           <GlassButtonGroupSeparator />
           <GlassButtonGroupItem
@@ -613,13 +658,17 @@ export function KnowledgeGraphCanvas({
           </GlassButtonGroupItem>
         </GlassButtonGroup>
 
-        {/* Filtros combinados via GlassMenu (altura 48px alinhada ao grupo) */}
+        {/* Filtros combinados via GlassMenu + GlassButtonGroup (altura nativa alinhada ao grupo) */}
         <GlassMenu>
-          <GlassMenuTrigger aria-label="Filtros do grafo">
-            <HugeiconsIcon icon={FilterIcon} />
-            <span>Filtros</span>
-          </GlassMenuTrigger>
-          <GlassMenuContent side="top" align="start">
+          <GlassButtonGroup size={controlSize} material="clear" aria-label="Filtros do mapa">
+            <GlassMenuTrigger asChild>
+              <GlassButtonGroupItem aria-label="Filtros do mapa">
+                <HugeiconsIcon icon={FilterIcon} />
+                <span>Filtros</span>
+              </GlassButtonGroupItem>
+            </GlassMenuTrigger>
+          </GlassButtonGroup>
+          <GlassMenuContent side="top" align="start" className="w-56">
             <GlassMenuGroup>
               <GlassMenuLabel>Tipo de nota</GlassMenuLabel>
               <GlassMenuCheckboxItem
@@ -682,7 +731,7 @@ export function KnowledgeGraphCanvas({
             <GlassMenuSeparator />
 
             <GlassMenuGroup>
-              <GlassMenuLabel>Colorir nós por</GlassMenuLabel>
+              <GlassMenuLabel>Colorir cards por</GlassMenuLabel>
               <GlassMenuRadioGroup
                 value={filters.colorBy}
                 onValueChange={(val) => onChangeColorBy(val as NodeColorMode)}
@@ -694,14 +743,17 @@ export function KnowledgeGraphCanvas({
           </GlassMenuContent>
         </GlassMenu>
 
-        {/* Ajustes visuais via GlassPopover + RangeSlider + Switch (altura 48px) */}
+        {/* Ajustes visuais via GlassPopover + RangeSlider + Switch (alinhado ao dock) */}
         <GlassPopover from="bottom">
-          <GlassPopoverTrigger aria-label="Ajustes visuais do grafo">
+          <GlassPopoverTrigger
+            aria-label="Ajustes visuais do mapa"
+            className={controlSize === 'md' ? '!h-10 !px-4 !text-sm' : undefined}
+          >
             <HugeiconsIcon icon={Settings01Icon} />
             <span>Visual</span>
           </GlassPopoverTrigger>
           <GlassPopoverContent over="edge" side="top" align="start" className="w-72">
-            <GlassPopoverTitle>Visual do grafo</GlassPopoverTitle>
+            <GlassPopoverTitle>Visual do mapa</GlassPopoverTitle>
             <div className="mt-3 flex flex-col gap-4">
               <RangeSlider
                 label="Confiança mínima (%)"
@@ -715,7 +767,7 @@ export function KnowledgeGraphCanvas({
                 theme={theme}
               />
               <Switch
-                label="Mostrar rótulos"
+                label="Mostrar prévia nos cards"
                 size="sm"
                 checked={filters.showLabels}
                 onChange={onChangeShowLabels}
@@ -738,3 +790,13 @@ export function KnowledgeGraphCanvas({
     </div>
   )
 }
+
+export const KnowledgeGraphCanvas = memo(function KnowledgeGraphCanvas(
+  props: KnowledgeGraphCanvasProps,
+) {
+  return (
+    <ReactFlowProvider>
+      <MindMapCanvasInner {...props} />
+    </ReactFlowProvider>
+  )
+})

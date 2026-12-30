@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 
 import type { ConnectionRead, ConnectionType, NoteRead, SourceType } from '@/types/api'
 
@@ -92,41 +92,41 @@ export function useGraphFilters(nodes: NoteRead[], edges: ConnectionRead[]) {
     [nodes, edges, filters],
   )
 
-  const toggleSourceType = (sourceType: SourceType, checked: boolean) => {
+  const toggleSourceType = useCallback((sourceType: SourceType, checked: boolean) => {
     setFilters((prev) => ({
       ...prev,
       sourceTypes: { ...prev.sourceTypes, [sourceType]: checked },
     }))
-  }
+  }, [])
 
-  const toggleConnectionType = (connectionType: ConnectionType, checked: boolean) => {
+  const toggleConnectionType = useCallback((connectionType: ConnectionType, checked: boolean) => {
     setFilters((prev) => ({
       ...prev,
       connectionTypes: { ...prev.connectionTypes, [connectionType]: checked },
     }))
-  }
+  }, [])
 
-  const setColorBy = (colorBy: NodeColorMode) => {
+  const setColorBy = useCallback((colorBy: NodeColorMode) => {
     setFilters((prev) => ({ ...prev, colorBy }))
-  }
+  }, [])
 
-  const setMinConfidence = (minConfidence: number) => {
+  const setMinConfidence = useCallback((minConfidence: number) => {
     setFilters((prev) => ({ ...prev, minConfidence }))
-  }
+  }, [])
 
-  const setShowLabels = (showLabels: boolean) => {
+  const setShowLabels = useCallback((showLabels: boolean) => {
     setFilters((prev) => ({ ...prev, showLabels }))
-  }
+  }, [])
 
-  const setOnlyContradictions = (onlyContradictions: boolean) => {
+  const setOnlyContradictions = useCallback((onlyContradictions: boolean) => {
     setFilters((prev) => ({ ...prev, onlyContradictions }))
-  }
+  }, [])
 
-  const setThemeFilter = (themeFilter: string | null) => {
+  const setThemeFilter = useCallback((themeFilter: string | null) => {
     setFilters((prev) => ({ ...prev, themeFilter }))
-  }
+  }, [])
 
-  const resetFilters = () => setFilters(INITIAL_GRAPH_FILTERS)
+  const resetFilters = useCallback(() => setFilters(INITIAL_GRAPH_FILTERS), [])
 
   return {
     filters,

@@ -13,7 +13,7 @@ from app.ai.vector_search import (
     IndexedVectorNote,
     search_rag_notes,
 )
-from app.db.models import Connection, ConnectionStatus, ConnectionType, Note
+from app.db.models import Connection, ConnectionStatus, ConnectionType, Note, owner_filter
 from app.schemas.query import CitedNoteRead, ConflictAlertRead, QueryResponse
 
 _NO_CONTEXT_MESSAGE = (
@@ -28,14 +28,20 @@ async def answer_memory_query(
     question: str,
     *,
     ai_provider: AiProvider,
+    owner_uid: str | None = None,
     api_key_override: str | None = None,
+    provider_override: str | None = None,
     min_similarity: float = RAG_MIN_SIMILARITY,
 ) -> QueryResponse:
     """Responde exclusivamente com base nas notas do usuário (Plano 03 Seção 7)."""
     clean_question = question.strip()
     vectorized_notes = list(
         db.scalars(
-            select(Note).where(Note.embedding_json.is_not(None))
+            select(Note).where(
+                owner_filter(Note.owner_uid, owner_uid),
+                Note.archived.is_(False),
+                Note.embedding_json.is_not(None),
+            )
         ).all()
     )
 
@@ -54,6 +60,7 @@ async def answer_memory_query(
         clean_question,
         task_type="RETRIEVAL_QUERY",
         api_key_override=api_key_override,
+        provider_override=provider_override,
     )
 
     # Passo 2: Busca vetorial + correspondência de conceitos (com fallback lexical para Demo 8d)
@@ -99,6 +106,7 @@ async def answer_memory_query(
     incident_conns = list(
         db.scalars(
             select(Connection).where(
+                owner_filter(Connection.owner_uid, owner_uid),
                 or_(
                     Connection.source_note_id.in_(seed_ids),
                     Connection.target_note_id.in_(seed_ids),
@@ -142,7 +150,13 @@ async def answer_memory_query(
     # Garante que notas vizinhas (mesmo sem embedding ainda) estejam carregadas
     missing_neighbor_ids = [nid for nid in neighbor_ids if nid not in notes_by_id]
     if missing_neighbor_ids:
-        extra_notes = db.scalars(select(Note).where(Note.id.in_(missing_neighbor_ids))).all()
+        extra_notes = db.scalars(
+            select(Note).where(
+                Note.id.in_(missing_neighbor_ids),
+                owner_filter(Note.owner_uid, owner_uid),
+                Note.archived.is_(False),
+            )
+        ).all()
         for extra in extra_notes:
             notes_by_id[extra.id] = extra
 
@@ -216,6 +230,7 @@ async def answer_memory_query(
             context_notes,
             conflict_contexts,
             api_key_override=api_key_override,
+            provider_override=provider_override,
         )
     except AiRateLimitError:
         await asyncio.sleep(1.5)
@@ -224,6 +239,7 @@ async def answer_memory_query(
             context_notes,
             conflict_contexts,
             api_key_override=api_key_override,
+            provider_override=provider_override,
         )
 
     # Validação estrita: aceita apenas IDs citados que realmente pertenciam ao contexto enviado
@@ -257,12 +273,16 @@ async def answer_memory_query(
         for c in conflict_contexts
     ]
 
-    conflict_alerts = [a.strip() for a in llm_output.alertas_de_conflito if a.strip()]
-    if not conflict_alerts and conflict_contexts:
-        conflict_alerts = [
-            f"Conflito aberto entre '{c.source_title}' e '{c.target_title}': {c.justification}"
-            for c in conflict_contexts
-        ]
+    # Só exibe alertas de conflito quando houver contradição aberta real no banco (evita alertas fantasmas da LLM)
+    if conflict_contexts:
+        conflict_alerts = [a.strip() for a in llm_output.alertas_de_conflito if a.strip()]
+        if not conflict_alerts:
+            conflict_alerts = [
+                f"Conflito aberto entre '{c.source_title}' e '{c.target_title}': {c.justification}"
+                for c in conflict_contexts
+            ]
+    else:
+        conflict_alerts = []
 
     has_grounded_evidence = len(cited_notes) > 0
     return QueryResponse(

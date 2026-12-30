@@ -47,6 +47,7 @@ def client(
         auto_seed_demo=False,
         enable_worker=False,
         rate_limit_enabled=False,
+        require_auth_outside_demo=False,
     )
     app = create_app(
         settings=test_settings,

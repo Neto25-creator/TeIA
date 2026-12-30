@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import (
@@ -29,6 +30,13 @@ def utc_now() -> datetime:
 
 def new_uuid() -> str:
     return str(uuid4())
+
+
+def owner_filter(column: object, owner_uid: str | None):
+    """Retorna filtro SQL seguro para SQLite e PostgreSQL (IS NULL quando anônimo)."""
+    if owner_uid is None:
+        return column.is_(None)  # type: ignore[attr-defined]
+    return column == owner_uid
 
 
 class SourceType(StrEnum):
@@ -77,6 +85,7 @@ class Note(Base):
     __tablename__ = "notes"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    owner_uid: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True, default=None)
     title: Mapped[str] = mapped_column(String(160), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -94,6 +103,12 @@ class Note(Base):
     )
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_demo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    decision_history_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON,
+        nullable=False,
+        default=list,
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -135,6 +150,7 @@ class Connection(Base):
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    owner_uid: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True, default=None)
     source_note_id: Mapped[str] = mapped_column(
         String(36),
         ForeignKey("notes.id", ondelete="CASCADE"),
@@ -189,6 +205,7 @@ class RejectedPair(Base):
         ForeignKey("notes.id", ondelete="CASCADE"),
         primary_key=True,
     )
+    owner_uid: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
     @classmethod
@@ -202,6 +219,7 @@ class ProcessingJob(Base):
     __tablename__ = "processing_jobs"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    owner_uid: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True, default=None)
     note_id: Mapped[str] = mapped_column(
         String(36),
         ForeignKey("notes.id", ondelete="CASCADE"),

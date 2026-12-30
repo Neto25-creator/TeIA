@@ -1,9 +1,15 @@
 """Dependências compartilhadas entre rotas FastAPI."""
 
-from fastapi import Header, Request
+from fastapi import Header, HTTPException, Request, status
 
-from app.ai.provider import AiProvider, GeminiProvider
+from app.ai.multi_provider import MultiAiProvider
+from app.ai.provider import AiProvider
 from app.config import Settings, get_settings
+from app.services.firebase_auth import (
+    AuthenticatedUser,
+    FirebaseAuthError,
+    FirebaseTokenVerifier,
+)
 from app.services.link_extractor import LinkExtractor
 from app.services.rate_limit import (
     BYOK_ANTIFLOOD_RULES,
@@ -31,7 +37,24 @@ def get_ai_provider(request: Request) -> AiProvider:
     provider = getattr(request.app.state, "ai_provider", None)
     if provider is not None:
         return provider
-    return GeminiProvider(settings=get_app_settings(request))
+    return MultiAiProvider(settings=get_app_settings(request))
+
+
+def extract_byok_credentials(
+    x_ai_provider: str | None,
+    x_ai_api_key: str | None,
+    x_gemini_api_key: str | None,
+) -> tuple[str | None, str | None]:
+    """Resolve (provider, api_key) BYOK aceitando X-AI-Provider/X-AI-Api-Key e legado X-Gemini-Api-Key."""
+    clean_ai_key = (x_ai_api_key or "").strip() or None
+    clean_gemini_key = (x_gemini_api_key or "").strip() or None
+    clean_provider = (x_ai_provider or "").strip().lower() or None
+
+    if clean_ai_key:
+        return clean_provider or "gemini", clean_ai_key
+    if clean_gemini_key:
+        return "gemini", clean_gemini_key
+    return None, None
 
 
 def get_event_bus(request: Request) -> EventBus:
@@ -44,6 +67,40 @@ def get_event_bus(request: Request) -> EventBus:
 
 def get_background_worker(request: Request) -> BackgroundWorker | None:
     return getattr(request.app.state, "worker", None)
+
+
+def get_token_verifier(request: Request) -> FirebaseTokenVerifier:
+    verifier = getattr(request.app.state, "token_verifier", None)
+    if isinstance(verifier, FirebaseTokenVerifier):
+        return verifier
+    verifier = FirebaseTokenVerifier(get_app_settings(request).firebase_project_id)
+    request.app.state.token_verifier = verifier
+    return verifier
+
+
+def get_optional_current_user(
+    request: Request,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> AuthenticatedUser | None:
+    """Valida Authorization: Bearer <Firebase ID Token> quando enviado; retorna None se anônimo."""
+    if not authorization or not authorization.strip():
+        return None
+
+    scheme, _, token = authorization.strip().partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Cabeçalho Authorization inválido. Use 'Bearer <token>'.",
+        )
+
+    verifier = get_token_verifier(request)
+    try:
+        return verifier.verify_id_token(token)
+    except FirebaseAuthError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(exc),
+        ) from exc
 
 
 def get_rate_limiter(request: Request) -> InMemoryRateLimiter:
@@ -62,11 +119,13 @@ def enforce_read_rate_limit(request: Request) -> None:
 
 def enforce_note_write_rate_limit(
     request: Request,
+    x_ai_api_key: str | None = Header(default=None, alias="X-AI-Api-Key"),
     x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
 ) -> None:
     limiter = get_rate_limiter(request)
     ip = extract_client_ip(request)
-    if x_gemini_api_key and x_gemini_api_key.strip():
+    has_byok = bool((x_ai_api_key and x_ai_api_key.strip()) or (x_gemini_api_key and x_gemini_api_key.strip()))
+    if has_byok:
         limiter.check(f"byok:{ip}", BYOK_ANTIFLOOD_RULES)
     else:
         limiter.check(f"notes_write:{ip}", NOTES_WRITE_SERVER_RULES)
@@ -74,11 +133,13 @@ def enforce_note_write_rate_limit(
 
 def enforce_query_rate_limit(
     request: Request,
+    x_ai_api_key: str | None = Header(default=None, alias="X-AI-Api-Key"),
     x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
 ) -> None:
     limiter = get_rate_limiter(request)
     ip = extract_client_ip(request)
-    if x_gemini_api_key and x_gemini_api_key.strip():
+    has_byok = bool((x_ai_api_key and x_ai_api_key.strip()) or (x_gemini_api_key and x_gemini_api_key.strip()))
+    if has_byok:
         limiter.check(f"byok:{ip}", BYOK_ANTIFLOOD_RULES)
     else:
         limiter.check(f"query:{ip}", QUERY_SERVER_RULES)

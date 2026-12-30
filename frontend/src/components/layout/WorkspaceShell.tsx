@@ -2,21 +2,26 @@ import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   Add01Icon,
+  Alert02Icon,
+  ArrowRight02Icon,
   Cancel01Icon,
+  CommandIcon,
+  Delete02Icon,
   Download01Icon,
+  FilterIcon,
   Folder01Icon,
   Key01Icon,
   MoreHorizontalIcon,
   Moon02Icon,
   NoteIcon,
   RefreshIcon,
-  SparklesIcon,
   Sun03Icon,
 } from '@hugeicons/core-free-icons'
 
 import {
-  GlassBadge,
   GlassButton,
+  GlassButtonGroup,
+  GlassButtonGroupItem,
   GlassCounter,
   GlassTabs,
   type GlassTabOption,
@@ -34,17 +39,15 @@ import {
   type GlassSearchLayer,
 } from '@/components/liquid-glass/glass-search'
 import { GlassToaster } from '@/components/liquid-glass/glass-toast'
+import { useDesktopControlSize } from '@/hooks/useDesktopControlSize'
+import type { AiProviderId } from '@/api/client'
+import { getAiProviderLabel } from '@/components/settings/AiProviderDialog'
+import { GoogleBrandIcon } from '@/components/settings/GoogleAuthDialog'
+import type { GoogleUserPreview } from '@/hooks/useGoogleAuth'
 import type { AppTheme } from '@/hooks/useTheme'
-import { cn } from '@/lib/utils'
 import type { GraphStats, NoteRead, ThemeCluster } from '@/types/api'
 
 export type WorkspaceView = 'graph' | 'conflicts' | 'list'
-
-const VIEW_OPTIONS: readonly GlassTabOption<WorkspaceView>[] = [
-  { value: 'graph', label: 'Grafo' },
-  { value: 'conflicts', label: 'Conflitos' },
-  { value: 'list', label: 'Lista' },
-]
 
 export interface WorkspaceShellProps {
   activeView: WorkspaceView
@@ -56,13 +59,22 @@ export interface WorkspaceShellProps {
   themes: ThemeCluster[]
   onSelectNote: (noteId: string) => void
   onSelectTheme: (themeName: string) => void
+  activeTheme?: string | null
+  onClearTheme?: () => void
   onAskMemory: (question: string) => void
-  onOpenAskPanel?: () => void
   onOpenNewNote: () => void
+  onOpenConflicts?: () => void
+  onResetFilters?: () => void
+  onOpenShortcuts?: () => void
   onExport: (format: 'json' | 'markdown') => void
   onOpenByokSettings?: () => void
-  byokActive?: boolean
+  activeByokProvider?: AiProviderId | null
+  googleUser?: GoogleUserPreview | null
+  onOpenGoogleAuth?: () => void
   onRequestResetDemo: () => void
+  onRequestClearWorkspace?: () => void
+  freeNotesLimit?: number
+  freeNotesRemaining?: number
   panelTitle?: string
   panelOpen: boolean
   onClosePanel: () => void
@@ -71,10 +83,10 @@ export interface WorkspaceShellProps {
 }
 
 /**
- * Shell principal em tela cheia (h-dvh) seguindo estritamente o Plano 05:
- * - Barra superior em linha única de 48px, sem overflow horizontal de 1024px a 2560px+
- * - Palco principal sobre --stage com textura sutil (.stage-dot-grid)
- * - Painel lateral direito retrátil em superfície plana (--surface, nunca GlassCard)
+ * Shell em tela cheia (100% full-bleed sem moldura):
+ * - Palco do grafo ocupa toda a viewport de ponta a ponta
+ * - Controles superiores flutuam em cápsulas Liquid Glass (Spotlight ⌘K + Grafo/Lista + + Nota + ⋯)
+ * - Métricas discretas ficam no canto inferior direito fora do fluxo principal
  */
 export function WorkspaceShell({
   activeView,
@@ -86,24 +98,46 @@ export function WorkspaceShell({
   themes,
   onSelectNote,
   onSelectTheme,
+  activeTheme = null,
+  onClearTheme,
   onAskMemory,
-  onOpenAskPanel,
   onOpenNewNote,
+  onOpenConflicts,
+  onResetFilters,
+  onOpenShortcuts,
   onExport,
   onOpenByokSettings,
-  byokActive = false,
+  activeByokProvider = null,
+  googleUser = null,
+  onOpenGoogleAuth,
   onRequestResetDemo,
+  onRequestClearWorkspace,
+  freeNotesLimit = 5,
+  freeNotesRemaining = 5,
   panelTitle,
   panelOpen,
   onClosePanel,
   panelContent,
   stageContent,
 }: WorkspaceShellProps) {
+  const { controlSize } = useDesktopControlSize()
   const searchContainerRef = useRef<HTMLDivElement>(null)
   const searchStateRef = useRef({ query: '', layer: null as string | null })
 
-  // Recolhe automaticamente a barra de pesquisa (GlassSearch) ao clicar fora dela,
-  // preservando a animação nativa sem editar arquivos internos de components/liquid-glass/.
+  // Atalho ⌘K / Ctrl+K foca a barra central unificada (Spotlight)
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        const input = searchContainerRef.current?.querySelector<HTMLInputElement>('input')
+        input?.focus()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [])
+
+  // Recolhe automaticamente a barra Spotlight ao clicar fora dela
   useEffect(() => {
     const collapseSearch = () => {
       const container = searchContainerRef.current
@@ -159,6 +193,31 @@ export function WorkspaceShell({
     }
   }, [])
 
+  const viewOptions = useMemo<readonly GlassTabOption<WorkspaceView>[]>(() => {
+    const base: GlassTabOption<WorkspaceView>[] = [
+      { value: 'graph', label: 'Grafo' },
+      { value: 'list', label: 'Lista' },
+    ]
+    if (stats.open_conflicts > 0 || activeView === 'conflicts') {
+      base.push({
+        value: 'conflicts',
+        'aria-label': `Conflitos (${stats.open_conflicts})`,
+        label: (
+          <span className="inline-flex items-center gap-1.5">
+            {stats.open_conflicts > 0 && (
+              <span
+                aria-hidden
+                className="size-1.5 rounded-full bg-amber-500 shadow-[0_0_6px_rgba(245,158,11,0.75)] dark:bg-amber-400"
+              />
+            )}
+            <span>Conflitos</span>
+          </span>
+        ),
+      })
+    }
+    return base
+  }, [stats.open_conflicts, activeView])
+
   const searchLayers = useMemo<GlassSearchLayer[]>(() => {
     const noteItems: GlassSearchItem[] = notes.map((note) => ({
       value: note.id,
@@ -182,15 +241,15 @@ export function WorkspaceShell({
       {
         value: 'ask',
         label: 'Perguntar',
-        icon: <HugeiconsIcon icon={SparklesIcon} />,
+        icon: <HugeiconsIcon icon={ArrowRight02Icon} />,
         search: async (query: string) => {
           const clean = query.trim()
           if (clean.length < 2) return []
           return [
             {
               value: clean,
-              label: `Perguntar à IA: "${clean}"`,
-              description: 'Consultar sua memória e citar as notas de origem',
+              label: `Consultar memória: "${clean}"`,
+              description: 'Sintetizar resposta citando apenas suas notas',
               keywords: [clean],
             },
           ]
@@ -222,129 +281,137 @@ export function WorkspaceShell({
   }
 
   return (
-    <div className="grid h-dvh w-full max-w-full grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-background text-foreground">
-      {/* BARRA SUPERIOR — altura única de 48px, projetada para caber com folga de 1024px até 2560px */}
-      <header className="relative z-40 flex min-w-0 items-center justify-between gap-2.5 overflow-visible border-b border-border bg-background/95 px-3 py-2.5 xl:gap-3 xl:px-4">
-        {/* Esquerda: Marca + Badge Demo + Métricas (no header em >= 1536px; no palco abaixo disso) */}
-        <div className="flex shrink-0 items-center gap-2.5">
-          <div className="flex items-center gap-2">
-            <span className="font-display text-base tracking-tight whitespace-nowrap text-foreground xl:text-lg">
-              Mapa Mental Vivo
-            </span>
-            {stats.is_demo_active && <GlassBadge>Demo</GlassBadge>}
-          </div>
+    <div className="relative h-dvh w-screen overflow-hidden bg-background text-foreground">
+      {/* PALCO EM 100% TELA CHEIA (sem moldura, sem caixa) */}
+      <main className="stage-dot-grid relative h-full w-full overflow-hidden">{stageContent}</main>
 
-          <div
-            aria-label="Métricas da base"
-            className="hidden items-center gap-3 border-l border-border pl-3 font-mono text-caption whitespace-nowrap text-muted-foreground 2xl:flex"
-          >
-            <span className="inline-flex items-center gap-1">
-              <GlassCounter value={stats.total_notes} className="text-foreground" />
-              <span>notas</span>
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <GlassCounter value={stats.total_connections} className="text-foreground" />
-              <span>conexões</span>
-            </span>
-            <span
-              className={cn(
-                'inline-flex items-center gap-1',
-                stats.open_conflicts > 0 && 'text-kind-removed',
-              )}
-            >
-              <GlassCounter value={stats.open_conflicts} />
-              <span>conflitos</span>
-            </span>
-          </div>
+      {/* ILHAS FLUTUANTES SUPERIORES — grid 1fr/auto/1fr mantém a pesquisa no centro exato da tela */}
+      <header className="pointer-events-none absolute inset-x-4 top-3.5 z-40 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3">
+        {/* Esquerda limpa: apenas assinatura discreta */}
+        <div className="pointer-events-auto flex shrink-0 items-center justify-self-start">
+          <span className="font-display text-[17px] tracking-tight whitespace-nowrap text-foreground/90 select-none 2xl:text-[19px]">
+            Trama
+          </span>
         </div>
 
-        {/* Centro: GlassSearch fluido (cresce/encolhe entre os lados sem empurrar botões) */}
-        <div className="relative z-50 flex min-w-0 flex-1 justify-center px-1">
-          <div ref={searchContainerRef} className="w-full max-w-[440px] min-w-[160px]">
-            <GlassSearch
-              label="Buscar notas, temas ou perguntar à memória"
-              placeholder="Buscar notas ou perguntar…"
-              layers={searchLayers}
-              layersAfter={1200}
-              onAction={handleSearchAction}
-              onQueryChange={(next) => {
-                searchStateRef.current.query = next
-              }}
-              onLayerChange={(next) => {
-                searchStateRef.current.layer = next
-              }}
-              empty="Nenhum registro encontrado na memória."
-              className="!w-full max-w-full"
-            />
-          </div>
-        </div>
-
-        {/* Direita: Controles alinhados em 48px (size="lg") com gap-2 mínimo anti-fusão */}
-        <div className="flex shrink-0 items-center gap-2">
-          <div className="hidden lg:block">
-            <GlassTabs<WorkspaceView>
-              aria-label="Visões da rede de conhecimento"
-              size="lg"
-              value={activeView}
-              onValueChange={onViewChange}
-              options={VIEW_OPTIONS}
-            />
-          </div>
-
-          {onOpenAskPanel && (
-            <>
-              {/* Em telas 1024–1279px: ícone compacto 48x48 (wrapper evita conflito hidden vs inline-flex do GlassButton) */}
-              <div className="xl:hidden">
-                <GlassButton
-                  size="lg"
-                  material="tinted"
-                  className="w-12 !px-0 bg-muted text-foreground"
-                  aria-label="Perguntar à memória"
-                  title="Perguntar à memória"
-                  icon={<HugeiconsIcon icon={SparklesIcon} />}
-                  onClick={onOpenAskPanel}
-                />
-              </div>
-              {/* Em telas >= 1280px: ícone + rótulo */}
-              <div className="hidden xl:block">
-                <GlassButton
-                  size="lg"
-                  material="tinted"
-                  className="bg-muted !px-4 text-foreground"
-                  icon={<HugeiconsIcon icon={SparklesIcon} />}
-                  onClick={onOpenAskPanel}
+        {/* Centro exato da tela: Spotlight unificado (busca + consulta à memória, ⌘K) */}
+        <div
+          ref={searchContainerRef}
+          className="group/spotlight pointer-events-auto relative z-50 w-[min(410px,36vw)] justify-self-center 2xl:w-[460px]"
+        >
+          <GlassSearch
+            label="Buscar notas, temas ou perguntar à memória"
+            placeholder={activeTheme ? 'Buscar…' : 'Buscar ou perguntar…   ⌘K'}
+            layers={searchLayers}
+            layersAfter={0}
+            onAction={handleSearchAction}
+            onQueryChange={(next) => {
+              searchStateRef.current.query = next
+            }}
+            onLayerChange={(next) => {
+              searchStateRef.current.layer = next
+            }}
+            empty="Nenhum registro encontrado na memória."
+            className="!w-full max-w-full"
+          />
+          {activeTheme && onClearTheme && (
+            <div className="pointer-events-none absolute inset-y-0 right-2.5 top-0 z-10 flex h-12 max-w-[62%] items-center transition-opacity duration-150 group-focus-within/spotlight:opacity-0">
+              <button
+                type="button"
+                data-glass-skip=""
+                aria-label={`Remover filtro do tema ${activeTheme} e voltar ao grafo completo`}
+                title="Voltar ao grafo completo"
+                onPointerDown={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                }}
+                onClick={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  onClearTheme()
+                }}
+                className="press pointer-events-auto inline-flex h-8 min-w-0 items-center gap-1.5 rounded-full border border-border-strong bg-surface/85 pr-1.5 pl-3 text-[12.5px] text-foreground/85 backdrop-blur-md hover:text-foreground group-focus-within/spotlight:pointer-events-none"
+              >
+                <span className="shrink-0 text-muted-foreground">Tema:</span>
+                <span className="min-w-0 truncate font-medium">{activeTheme}</span>
+                <span
+                  aria-hidden
+                  className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground/10 text-[13px] leading-none"
                 >
-                  Perguntar
-                </GlassButton>
-              </div>
-            </>
+                  ×
+                </span>
+              </button>
+            </div>
           )}
+        </div>
+
+        {/* Direita: Ilha de navegação (Grafo | Lista) + Cápsula luminosa (+ Nota) + Menu (⋯) */}
+        <div className="pointer-events-auto flex shrink-0 items-center gap-2 justify-self-end">
+          <GlassTabs<WorkspaceView>
+            aria-label="Visões da rede de conhecimento"
+            size={controlSize}
+            value={activeView}
+            onValueChange={onViewChange}
+            options={viewOptions}
+          />
 
           <GlassButton
-            size="lg"
+            size={controlSize}
             material="tinted"
-            className="bg-brand !px-4 text-white xl:!px-5"
+            iconPosition="start"
+            className="bg-neutral-900 !px-3.5 text-white dark:bg-white/92 dark:text-neutral-950 2xl:!px-4"
             icon={<HugeiconsIcon icon={Add01Icon} />}
             onClick={onOpenNewNote}
           >
-            Nova nota
+            Nota
           </GlassButton>
 
           <GlassDropdownMenu>
-            <GlassDropdownMenuTrigger asChild>
-              <GlassButton
-                size="lg"
-                material="tinted"
-                className="w-12 !px-0 bg-muted text-foreground"
-                aria-label="Opções da base"
-                icon={<HugeiconsIcon icon={MoreHorizontalIcon} />}
-              />
-            </GlassDropdownMenuTrigger>
+            <GlassButtonGroup size={controlSize} material="clear" aria-label="Opções da base">
+              <GlassDropdownMenuTrigger asChild>
+                <GlassButtonGroupItem aria-label="Opções da base">
+                  <HugeiconsIcon icon={MoreHorizontalIcon} />
+                </GlassButtonGroupItem>
+              </GlassDropdownMenuTrigger>
+            </GlassButtonGroup>
             <GlassDropdownMenuContent align="end">
+              {onOpenGoogleAuth && (
+                <>
+                  <GlassDropdownMenuItem onSelect={onOpenGoogleAuth}>
+                    <GoogleBrandIcon className="size-4 shrink-0" />
+                    <span>
+                      {googleUser ? 'Conta Google (conectada)' : 'Entrar com Google'}
+                    </span>
+                  </GlassDropdownMenuItem>
+                  <GlassDropdownMenuSeparator />
+                </>
+              )}
               <GlassDropdownMenuItem onSelect={onToggleTheme}>
                 <HugeiconsIcon icon={theme === 'dark' ? Sun03Icon : Moon02Icon} />
                 <span>{theme === 'dark' ? 'Tema claro' : 'Tema escuro'}</span>
               </GlassDropdownMenuItem>
+              {onOpenConflicts && (
+                <GlassDropdownMenuItem onSelect={onOpenConflicts}>
+                  <HugeiconsIcon icon={Alert02Icon} />
+                  <span>
+                    Central de Conflitos
+                    {stats.open_conflicts > 0 ? ` (${stats.open_conflicts})` : ''}
+                  </span>
+                </GlassDropdownMenuItem>
+              )}
+              {onResetFilters && (
+                <GlassDropdownMenuItem onSelect={onResetFilters}>
+                  <HugeiconsIcon icon={FilterIcon} />
+                  <span>Limpar filtros do mapa</span>
+                </GlassDropdownMenuItem>
+              )}
+              {onOpenShortcuts && (
+                <GlassDropdownMenuItem onSelect={onOpenShortcuts}>
+                  <HugeiconsIcon icon={CommandIcon} />
+                  <span>Atalhos e gestos</span>
+                </GlassDropdownMenuItem>
+              )}
+              <GlassDropdownMenuSeparator />
               <GlassDropdownMenuItem onSelect={() => onExport('json')}>
                 <HugeiconsIcon icon={Download01Icon} />
                 <span>Exportar JSON</span>
@@ -356,88 +423,94 @@ export function WorkspaceShell({
               {onOpenByokSettings && (
                 <GlassDropdownMenuItem onSelect={onOpenByokSettings}>
                   <HugeiconsIcon icon={Key01Icon} />
-                  <span>{byokActive ? 'Chave Gemini (ativa)' : 'Usar chave própria (BYOK)'}</span>
+                  <span>
+                    {activeByokProvider
+                      ? `IA ativa: ${getAiProviderLabel(activeByokProvider)}`
+                      : 'Conectar IA (BYOK)'}
+                  </span>
                 </GlassDropdownMenuItem>
               )}
               <GlassDropdownMenuSeparator />
               <GlassDropdownMenuItem onSelect={onRequestResetDemo}>
                 <HugeiconsIcon icon={RefreshIcon} />
-                <span>Restaurar Modo Demo</span>
+                <span>Carregar exemplo (Demo)</span>
               </GlassDropdownMenuItem>
+              {onRequestClearWorkspace && stats.total_notes > 0 && (
+                <GlassDropdownMenuItem destructive onSelect={onRequestClearWorkspace}>
+                  <HugeiconsIcon icon={Delete02Icon} />
+                  <span>Limpar grafo (do zero)</span>
+                </GlassDropdownMenuItem>
+              )}
             </GlassDropdownMenuContent>
           </GlassDropdownMenu>
         </div>
       </header>
 
-      {/* ÁREA PRINCIPAL — Palco + Painel Direito retrátil */}
-      <div className="relative flex min-h-0 min-w-0 gap-3 overflow-hidden p-3">
-        <main className="stage-dot-grid relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-2xl border border-border">
-          {/* Abas compactas apenas abaixo de lg (1024px) */}
-          <div className="flex justify-center p-3 lg:hidden">
-            <GlassTabs<WorkspaceView>
-              aria-label="Visões da rede de conhecimento"
-              size="md"
-              value={activeView}
-              onValueChange={onViewChange}
-              options={VIEW_OPTIONS}
-            />
-          </div>
-
-          {/* Métricas discretas no palco quando a tela é < 1536px (evita lotar a barra superior) */}
-          <div
-            aria-label="Resumo da base"
-            className="pointer-events-none absolute top-3 right-3 z-10 hidden items-center gap-3 rounded-full border border-border bg-surface/85 px-3 py-1 font-mono text-micro text-muted-foreground backdrop-blur-sm lg:flex 2xl:hidden"
-          >
-            <span className="inline-flex items-center gap-1">
-              <GlassCounter value={stats.total_notes} className="text-foreground" />
-              <span>notas</span>
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <GlassCounter value={stats.total_connections} className="text-foreground" />
-              <span>conexões</span>
-            </span>
-            <span
-              className={cn(
-                'inline-flex items-center gap-1',
-                stats.open_conflicts > 0 && 'text-kind-removed',
-              )}
-            >
-              <GlassCounter value={stats.open_conflicts} />
-              <span>conflitos</span>
-            </span>
-          </div>
-
-          {stageContent}
-        </main>
-
-        {/* Painel Lateral Direito — superfície plana (--surface), largura adaptada por tela */}
-        {panelOpen && (
-          <aside
-            aria-label={panelTitle || 'Painel contextual'}
-            className={cn(
-              'fixed inset-y-3 right-3 z-40 flex w-[min(380px,calc(100vw-24px))] flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-xl transition-transform duration-200 ease-[var(--ease-drawer)]',
-              'lg:static lg:z-auto lg:w-[340px] lg:shrink-0 lg:shadow-none xl:w-[380px] 2xl:w-[400px]',
-            )}
-          >
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3">
+      {/* PAINEL CONTEXTUAL FLUTUANTE EM LIQUID GLASS À DIREITA (descolado das bordas) */}
+      {panelOpen && (
+        <aside
+          aria-label={panelTitle || 'Detalhes da nota'}
+          className="glass-island-shell glass-drawer-enter absolute top-[76px] right-4 bottom-4 z-30 flex w-[352px] flex-col overflow-hidden rounded-2xl shadow-2xl xl:w-[392px] 2xl:top-[84px] 2xl:right-4 2xl:bottom-4 2xl:w-[432px]"
+        >
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-x-6 top-0 z-10 h-px bg-gradient-to-r from-white/60 via-white/25 to-transparent dark:from-white/40 dark:via-white/15 dark:to-transparent"
+          />
+          {panelTitle && (
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-foreground/[0.06] px-4 py-2.5 2xl:py-3">
               <h2 className="min-w-0 truncate font-display text-base text-foreground">
-                {panelTitle || 'Detalhes'}
+                {panelTitle}
               </h2>
               <button
                 type="button"
                 onClick={onClosePanel}
                 aria-label="Fechar painel"
-                className="press inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-transparent text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground"
+                className="press inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-foreground/55 hover:bg-foreground/[0.07] hover:text-foreground"
               >
                 <HugeiconsIcon icon={Cancel01Icon} className="size-4" />
               </button>
             </div>
-            <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto p-4">
-              {panelContent}
-            </div>
-          </aside>
-        )}
-      </div>
+          )}
+          <div className="drawer-scroll min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-5 py-4">
+            {panelContent}
+          </div>
+        </aside>
+      )}
+
+      {/* MÉTRICAS DISCRETAS NO CANTO INFERIOR DIREITO (ocultas quando o painel lateral está aberto) */}
+      {!panelOpen && stats.total_notes > 0 && (
+        <div
+          aria-label="Métricas da base"
+          className="pointer-events-none absolute right-4 bottom-4 z-20 flex items-center gap-2 font-mono text-[11px] whitespace-nowrap text-foreground/42 select-none tabular-nums"
+        >
+          <span className="inline-flex items-center gap-1">
+            <GlassCounter value={stats.total_notes} className="text-foreground/62" />
+            <span>{stats.total_notes === 1 ? 'nota' : 'notas'}</span>
+          </span>
+          <span aria-hidden>·</span>
+          <span className="inline-flex items-center gap-1">
+            <GlassCounter value={stats.total_connections} className="text-foreground/62" />
+            <span>{stats.total_connections === 1 ? 'conexão' : 'conexões'}</span>
+          </span>
+          {stats.open_conflicts > 0 && (
+            <>
+              <span aria-hidden>·</span>
+              <span className="inline-flex items-center gap-1 text-amber-500/85 dark:text-amber-400/85">
+                <GlassCounter value={stats.open_conflicts} />
+                <span>{stats.open_conflicts === 1 ? 'conflito' : 'conflitos'}</span>
+              </span>
+            </>
+          )}
+          <span aria-hidden>·</span>
+          <span>
+            {activeByokProvider
+              ? getAiProviderLabel(activeByokProvider)
+              : stats.is_demo_active
+                ? `Demo (${freeNotesRemaining}/${freeNotesLimit} hoje)`
+                : 'Gratuito'}
+          </span>
+        </div>
+      )}
 
       {/* Toast global montado uma única vez na raiz */}
       <GlassToaster

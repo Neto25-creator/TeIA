@@ -1,1 +1,1 @@
-"""Rotas HTTP REST da API do Mapa Mental Vivo."""
+"""Rotas HTTP REST da API do Trama."""

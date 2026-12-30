@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -19,6 +20,7 @@ from app.db.models import (
     ProcessingJob,
     RejectedPair,
     SourceType,
+    owner_filter,
     utc_now,
 )
 
@@ -440,23 +442,40 @@ DEMO_CONNECTIONS: list[dict[str, Any]] = [
 ]
 
 
-def seed_demo_data(db: Session, *, reset: bool = False) -> dict[str, int]:
-    """Popula (ou reseta) a base de demonstração curada com 0 chamadas de IA."""
+def _scoped_demo_id(raw_id: str, owner_uid: str | None) -> str:
+    if owner_uid is None:
+        return raw_id
+    return str(uuid5(NAMESPACE_URL, f"mapa-mental-vivo:{owner_uid}:{raw_id}"))
+
+
+def seed_demo_data(
+    db: Session,
+    *,
+    reset: bool = False,
+    owner_uid: str | None = None,
+) -> dict[str, int]:
+    """Popula (ou reseta) a base de demonstração curada isolada por owner_uid com 0 chamadas de IA."""
+    note_scope = owner_filter(Note.owner_uid, owner_uid)
+    conn_scope = owner_filter(Connection.owner_uid, owner_uid)
+
     if reset:
-        db.execute(delete(ProcessingJob))
-        db.execute(delete(RejectedPair))
-        db.execute(delete(Connection))
-        db.execute(delete(Note))
+        db.execute(delete(ProcessingJob).where(owner_filter(ProcessingJob.owner_uid, owner_uid)))
+        db.execute(delete(RejectedPair).where(owner_filter(RejectedPair.owner_uid, owner_uid)))
+        db.execute(delete(Connection).where(conn_scope))
+        db.execute(delete(Note).where(note_scope))
         db.flush()
     else:
-        existing_count = db.scalar(select(func.count()).select_from(Note)) or 0
+        existing_count = db.scalar(select(func.count()).select_from(Note).where(note_scope)) or 0
         if existing_count > 0:
-            connections_count = db.scalar(select(func.count()).select_from(Connection)) or 0
+            connections_count = (
+                db.scalar(select(func.count()).select_from(Connection).where(conn_scope)) or 0
+            )
             contradictions_count = (
                 db.scalar(
                     select(func.count())
                     .select_from(Connection)
                     .where(
+                        conn_scope,
                         Connection.type == ConnectionType.CONTRADICTION.value,
                         Connection.status == ConnectionStatus.ACTIVE.value,
                     )
@@ -469,10 +488,14 @@ def seed_demo_data(db: Session, *, reset: bool = False) -> dict[str, int]:
                 "contradictions_count": contradictions_count,
             }
 
+    note_id_map: dict[str, str] = {}
     for item in DEMO_NOTES:
+        scoped_note_id = _scoped_demo_id(item["id"], owner_uid)
+        note_id_map[item["id"]] = scoped_note_id
         created_at = _BASE_TIME + timedelta(days=item["days_offset"])
         note = Note(
-            id=item["id"],
+            id=scoped_note_id,
+            owner_uid=owner_uid,
             title=item["title"],
             content=item["content"],
             summary=item["summary"],
@@ -500,9 +523,10 @@ def seed_demo_data(db: Session, *, reset: bool = False) -> dict[str, int]:
         ):
             contradictions_count += 1
         conn = Connection(
-            id=conn_data["id"],
-            source_note_id=conn_data["source_note_id"],
-            target_note_id=conn_data["target_note_id"],
+            id=_scoped_demo_id(conn_data["id"], owner_uid),
+            owner_uid=owner_uid,
+            source_note_id=note_id_map[conn_data["source_note_id"]],
+            target_note_id=note_id_map[conn_data["target_note_id"]],
             type=conn_data["type"],
             confidence=conn_data["confidence"],
             justification=conn_data["justification"],
@@ -522,10 +546,11 @@ def seed_demo_data(db: Session, *, reset: bool = False) -> dict[str, int]:
 
 
 def cleanup_stale_demo_notes(db: Session, *, max_age_hours: int = 24) -> int:
-    """Remove notas temporárias (is_demo=False) criadas há mais de N horas no Demo público."""
+    """Remove notas temporárias anônimas criadas há mais de N horas no Demo público."""
     cutoff = utc_now() - timedelta(hours=max_age_hours)
     result = db.execute(
         delete(Note).where(
+            Note.owner_uid.is_(None),
             Note.is_demo.is_(False),
             Note.created_at < cutoff,
         )

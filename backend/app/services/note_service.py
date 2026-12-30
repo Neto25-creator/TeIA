@@ -5,7 +5,7 @@ from __future__ import annotations
 from urllib.parse import urlparse
 
 from fastapi import HTTPException, status
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
@@ -19,9 +19,17 @@ from app.db.models import (
     NoteStatus,
     ProcessingJob,
     SourceType,
+    owner_filter,
     utc_now,
 )
-from app.schemas.notes import NoteConnectionPeer, NoteCreate, NoteDetail, NoteRead, NoteUpdate
+from app.schemas.notes import (
+    DecisionRecord,
+    NoteConnectionPeer,
+    NoteCreate,
+    NoteDetail,
+    NoteRead,
+    NoteUpdate,
+)
 from app.services.link_extractor import (
     LinkExtractionError,
     LinkExtractor,
@@ -32,6 +40,8 @@ from app.services.link_extractor import (
 
 def note_to_read(note: Note) -> NoteRead:
     """Converte modelo ORM Note para o contrato público NoteRead."""
+    raw_decisions = list(note.decision_history_json or [])
+    decisions = [DecisionRecord.model_validate(item) for item in raw_decisions]
     return NoteRead(
         id=note.id,
         title=note.title,
@@ -45,6 +55,8 @@ def note_to_read(note: Note) -> NoteRead:
         status=NoteStatus(note.status),
         error_message=note.error_message,
         is_demo=note.is_demo,
+        archived=bool(note.archived),
+        decisions=decisions,
         created_at=note.created_at,
         updated_at=note.updated_at,
     )
@@ -74,12 +86,40 @@ def _derive_provisional_title(content: str, source_url: str | None = None, max_l
     return "Nota sem título"
 
 
+def has_active_demo(db: Session, *, owner_uid: str | None = None) -> bool:
+    """Retorna True se o workspace do owner_uid (ou anônimo) possui notas do Modo Demo ativas."""
+    count = (
+        db.scalar(
+            select(func.count())
+            .select_from(Note)
+            .where(
+                owner_filter(Note.owner_uid, owner_uid),
+                Note.is_demo.is_(True),
+                Note.archived.is_(False),
+            )
+        )
+        or 0
+    )
+    return count > 0
+
+
+def _get_owned_note(db: Session, note_id: str, *, owner_uid: str | None = None) -> Note:
+    note = db.scalar(
+        select(Note).where(Note.id == note_id, owner_filter(Note.owner_uid, owner_uid))
+    )
+    if note is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Nota não encontrada.")
+    return note
+
+
 async def create_note(
     db: Session,
     payload: NoteCreate,
     *,
     link_extractor: LinkExtractor,
     settings: Settings,
+    owner_uid: str | None = None,
+    is_demo: bool = False,
 ) -> NoteRead:
     """Cria uma nota (texto, código ou link) e enfileira processamento na mesma transação."""
     content = (payload.content or "").strip()
@@ -128,6 +168,7 @@ async def create_note(
 
     now = utc_now()
     note = Note(
+        owner_uid=owner_uid,
         title=final_title,
         content=content,
         summary=None,
@@ -139,7 +180,7 @@ async def create_note(
         embedding_json=None,
         status=note_status.value,
         error_message=error_message,
-        is_demo=False,
+        is_demo=is_demo,
         created_at=now,
         updated_at=now,
     )
@@ -148,6 +189,7 @@ async def create_note(
 
     if should_enqueue:
         job = ProcessingJob(
+            owner_uid=owner_uid,
             note_id=note.id,
             status=JobStatus.PENDING.value,
             attempts=0,
@@ -165,13 +207,18 @@ async def create_note(
 def list_notes(
     db: Session,
     *,
+    owner_uid: str | None = None,
     source_type: SourceType | None = None,
     theme: str | None = None,
     has_contradiction: bool | None = None,
     q: str | None = None,
 ) -> list[NoteRead]:
-    """Lista notas com filtros combináveis (F14)."""
-    stmt = select(Note).order_by(Note.created_at.desc())
+    """Lista notas ativas do usuário com filtros combináveis (F14)."""
+    stmt = (
+        select(Note)
+        .where(owner_filter(Note.owner_uid, owner_uid), Note.archived.is_(False))
+        .order_by(Note.created_at.desc())
+    )
 
     if source_type is not None:
         stmt = stmt.where(Note.source_type == source_type.value)
@@ -192,6 +239,7 @@ def list_notes(
     if has_contradiction is not None:
         contradiction_rows = db.scalars(
             select(Connection).where(
+                owner_filter(Connection.owner_uid, owner_uid),
                 Connection.type == ConnectionType.CONTRADICTION.value,
                 Connection.status == ConnectionStatus.ACTIVE.value,
             )
@@ -209,16 +257,20 @@ def list_notes(
     return [note_to_read(n) for n in notes]
 
 
-def get_note_detail(db: Session, note_id: str) -> NoteDetail:
+def get_note_detail(
+    db: Session,
+    note_id: str,
+    *,
+    owner_uid: str | None = None,
+) -> NoteDetail:
     """Retorna os detalhes completos de uma nota + conexões diretas."""
-    note = db.get(Note, note_id)
-    if note is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Nota não encontrada.")
+    note = _get_owned_note(db, note_id, owner_uid=owner_uid)
 
     conns = list(
         db.scalars(
             select(Connection)
             .where(
+                owner_filter(Connection.owner_uid, owner_uid),
                 or_(
                     Connection.source_note_id == note_id,
                     Connection.target_note_id == note_id,
@@ -235,7 +287,13 @@ def get_note_detail(db: Session, note_id: str) -> NoteDetail:
     }
     peers_by_id: dict[str, Note] = {}
     if peer_ids:
-        peer_notes = db.scalars(select(Note).where(Note.id.in_(peer_ids))).all()
+        peer_notes = db.scalars(
+            select(Note).where(
+                Note.id.in_(peer_ids),
+                owner_filter(Note.owner_uid, owner_uid),
+                Note.archived.is_(False),
+            )
+        ).all()
         peers_by_id = {p.id: p for p in peer_notes}
 
     connection_peers: list[NoteConnectionPeer] = []
@@ -285,11 +343,10 @@ def update_note(
     payload: NoteUpdate,
     *,
     settings: Settings,
+    owner_uid: str | None = None,
 ) -> NoteRead:
     """Edita uma nota e agenda reanálise quando o conteúdo mudar (F04)."""
-    note = db.get(Note, note_id)
-    if note is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Nota não encontrada.")
+    note = _get_owned_note(db, note_id, owner_uid=owner_uid)
 
     if payload.source_url is not None and payload.source_url != note.source_url:
         try:
@@ -324,6 +381,7 @@ def update_note(
             note.status = NoteStatus.PENDING.value
             db.add(
                 ProcessingJob(
+                    owner_uid=note.owner_uid,
                     note_id=note.id,
                     status=JobStatus.PENDING.value,
                     attempts=0,
@@ -339,21 +397,23 @@ def update_note(
     return note_to_read(note)
 
 
-def delete_note(db: Session, note_id: str) -> None:
+def delete_note(db: Session, note_id: str, *, owner_uid: str | None = None) -> None:
     """Exclui uma nota e remove conexões/jobs/pares associados em cascata (F04)."""
-    note = db.get(Note, note_id)
-    if note is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Nota não encontrada.")
+    note = _get_owned_note(db, note_id, owner_uid=owner_uid)
 
     db.delete(note)
     db.commit()
 
 
-def reprocess_note(db: Session, note_id: str, *, settings: Settings) -> NoteRead:
+def reprocess_note(
+    db: Session,
+    note_id: str,
+    *,
+    settings: Settings,
+    owner_uid: str | None = None,
+) -> NoteRead:
     """Reenfileira manualmente uma nota para análise (F12)."""
-    note = db.get(Note, note_id)
-    if note is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Nota não encontrada.")
+    note = _get_owned_note(db, note_id, owner_uid=owner_uid)
 
     now = utc_now()
     note.error_message = None
@@ -364,6 +424,7 @@ def reprocess_note(db: Session, note_id: str, *, settings: Settings) -> NoteRead
         note.status = NoteStatus.PENDING.value
         db.add(
             ProcessingJob(
+                owner_uid=note.owner_uid,
                 note_id=note.id,
                 status=JobStatus.PENDING.value,
                 attempts=0,

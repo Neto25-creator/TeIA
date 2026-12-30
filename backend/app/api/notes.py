@@ -1,20 +1,23 @@
 """Rotas de CRUD e reprocessamento de notas (/api/notes)."""
 
-from fastapi import APIRouter, Depends, Header, Query, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
     enforce_note_write_rate_limit,
     enforce_read_rate_limit,
+    extract_byok_credentials,
     get_app_settings,
     get_background_worker,
     get_link_extractor,
+    get_optional_current_user,
 )
 from app.config import Settings
 from app.db.database import get_db
 from app.db.models import NoteStatus, SourceType
 from app.schemas.notes import NoteCreate, NoteDetail, NoteRead, NoteUpdate
 from app.services import note_service
+from app.services.firebase_auth import AuthenticatedUser
 from app.services.link_extractor import LinkExtractor
 from app.worker.processor import BackgroundWorker
 
@@ -28,9 +31,12 @@ def list_notes(
     has_contradiction: bool | None = Query(default=None),
     q: str | None = Query(default=None, max_length=200),
     db: Session = Depends(get_db),
+    current_user: AuthenticatedUser | None = Depends(get_optional_current_user),
 ) -> list[NoteRead]:
+    owner_uid = current_user.uid if current_user is not None else None
     return note_service.list_notes(
         db,
+        owner_uid=owner_uid,
         source_type=source_type,
         theme=theme,
         has_contradiction=has_contradiction,
@@ -50,16 +56,35 @@ async def create_note(
     link_extractor: LinkExtractor = Depends(get_link_extractor),
     settings: Settings = Depends(get_app_settings),
     worker: BackgroundWorker | None = Depends(get_background_worker),
+    current_user: AuthenticatedUser | None = Depends(get_optional_current_user),
+    x_ai_provider: str | None = Header(default=None, alias="X-AI-Provider"),
+    x_ai_api_key: str | None = Header(default=None, alias="X-AI-Api-Key"),
     x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
 ) -> NoteRead:
+    owner_uid = current_user.uid if current_user is not None else None
+    is_demo_write = False
+    if owner_uid is None:
+        if note_service.has_active_demo(db, owner_uid=None):
+            is_demo_write = True
+        elif settings.require_auth_outside_demo:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Faça login com sua conta Google para criar e salvar ideias no seu grafo.",
+            )
+
     created = await note_service.create_note(
         db,
         payload,
         link_extractor=link_extractor,
         settings=settings,
+        owner_uid=owner_uid,
+        is_demo=is_demo_write,
     )
     if worker is not None and created.status == NoteStatus.PENDING:
-        worker.set_ephemeral_api_key(created.id, x_gemini_api_key)
+        provider_override, api_key_override = extract_byok_credentials(
+            x_ai_provider, x_ai_api_key, x_gemini_api_key
+        )
+        worker.set_ephemeral_api_key(created.id, api_key_override, provider_override)
         worker.notify()
     return created
 
@@ -72,8 +97,10 @@ async def create_note(
 def get_note(
     note_id: str,
     db: Session = Depends(get_db),
+    current_user: AuthenticatedUser | None = Depends(get_optional_current_user),
 ) -> NoteDetail:
-    return note_service.get_note_detail(db, note_id)
+    owner_uid = current_user.uid if current_user is not None else None
+    return note_service.get_note_detail(db, note_id, owner_uid=owner_uid)
 
 
 @router.patch("/{note_id}", response_model=NoteRead)
@@ -83,11 +110,18 @@ def update_note(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
     worker: BackgroundWorker | None = Depends(get_background_worker),
+    current_user: AuthenticatedUser | None = Depends(get_optional_current_user),
+    x_ai_provider: str | None = Header(default=None, alias="X-AI-Provider"),
+    x_ai_api_key: str | None = Header(default=None, alias="X-AI-Api-Key"),
     x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
 ) -> NoteRead:
-    updated = note_service.update_note(db, note_id, payload, settings=settings)
+    owner_uid = current_user.uid if current_user is not None else None
+    updated = note_service.update_note(db, note_id, payload, settings=settings, owner_uid=owner_uid)
     if worker is not None and updated.status == NoteStatus.PENDING:
-        worker.set_ephemeral_api_key(updated.id, x_gemini_api_key)
+        provider_override, api_key_override = extract_byok_credentials(
+            x_ai_provider, x_ai_api_key, x_gemini_api_key
+        )
+        worker.set_ephemeral_api_key(updated.id, api_key_override, provider_override)
         worker.notify()
     return updated
 
@@ -96,8 +130,10 @@ def update_note(
 def delete_note(
     note_id: str,
     db: Session = Depends(get_db),
+    current_user: AuthenticatedUser | None = Depends(get_optional_current_user),
 ) -> Response:
-    note_service.delete_note(db, note_id)
+    owner_uid = current_user.uid if current_user is not None else None
+    note_service.delete_note(db, note_id, owner_uid=owner_uid)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -111,10 +147,17 @@ def reprocess_note(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
     worker: BackgroundWorker | None = Depends(get_background_worker),
+    current_user: AuthenticatedUser | None = Depends(get_optional_current_user),
+    x_ai_provider: str | None = Header(default=None, alias="X-AI-Provider"),
+    x_ai_api_key: str | None = Header(default=None, alias="X-AI-Api-Key"),
     x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
 ) -> NoteRead:
-    reprocessed = note_service.reprocess_note(db, note_id, settings=settings)
+    owner_uid = current_user.uid if current_user is not None else None
+    reprocessed = note_service.reprocess_note(db, note_id, settings=settings, owner_uid=owner_uid)
     if worker is not None and reprocessed.status == NoteStatus.PENDING:
-        worker.set_ephemeral_api_key(reprocessed.id, x_gemini_api_key)
+        provider_override, api_key_override = extract_byok_credentials(
+            x_ai_provider, x_ai_api_key, x_gemini_api_key
+        )
+        worker.set_ephemeral_api_key(reprocessed.id, api_key_override, provider_override)
         worker.notify()
     return reprocessed

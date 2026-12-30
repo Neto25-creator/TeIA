@@ -7,16 +7,39 @@ from collections import defaultdict
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import Connection, ConnectionStatus, ConnectionType, Note
+from app.db.models import Connection, ConnectionStatus, ConnectionType, Note, owner_filter
 from app.schemas.connections import ConnectionRead
 from app.schemas.graph import ConflictsSummary, GraphResponse, GraphStats, ThemeCluster
 from app.services.note_service import note_to_read
 
 
-def build_graph(db: Session, *, include_resolved: bool = False) -> GraphResponse:
-    """Retorna nós, arestas, agrupamentos temáticos (F09) e resumo de conflitos."""
-    notes = list(db.scalars(select(Note).order_by(Note.created_at.asc())).all())
-    all_connections = list(db.scalars(select(Connection).order_by(Connection.created_at.asc())).all())
+def build_graph(
+    db: Session,
+    *,
+    include_resolved: bool = False,
+    owner_uid: str | None = None,
+) -> GraphResponse:
+    """Retorna nós, arestas, agrupamentos temáticos (F09) e resumo de conflitos isolados por usuário."""
+    notes = list(
+        db.scalars(
+            select(Note)
+            .where(owner_filter(Note.owner_uid, owner_uid), Note.archived.is_(False))
+            .order_by(Note.created_at.asc())
+        ).all()
+    )
+    active_note_ids = {n.id for n in notes}
+    raw_connections = list(
+        db.scalars(
+            select(Connection)
+            .where(owner_filter(Connection.owner_uid, owner_uid))
+            .order_by(Connection.created_at.asc())
+        ).all()
+    )
+    all_connections = [
+        conn
+        for conn in raw_connections
+        if conn.source_note_id in active_note_ids and conn.target_note_id in active_note_ids
+    ]
 
     visible_statuses = {ConnectionStatus.ACTIVE.value, ConnectionStatus.RESOLVED_EVOLUTION.value}
     if include_resolved:

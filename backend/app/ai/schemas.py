@@ -42,6 +42,15 @@ class RagAnswerOutput(BaseModel):
     alertas_de_conflito: list[str] = Field(default_factory=list, max_length=6)
 
 
+class ConflictAdviceOutput(BaseModel):
+    """Saída estruturada da recomendação da IA para resolver uma contradição."""
+
+    opcao_recomendada: Literal["A", "B", "both"]
+    justificativa: str = Field(..., min_length=10, max_length=1500)
+    pontos_de_atencao: str = Field(default="", max_length=600)
+    notas_de_apoio: list[str] = Field(default_factory=list, max_length=8)
+
+
 @dataclass(slots=True)
 class NotePromptInput:
     """Dados da nota em análise enviados ao provedor de IA."""
@@ -91,3 +100,28 @@ class RagConflictContext:
     target_note_id: str
     target_title: str
     justification: str
+
+
+@dataclass(slots=True)
+class ConflictOptionInput:
+    """Uma das duas notas (Opção A ou B) em conflito enviadas para parecer da IA."""
+
+    id: str
+    title: str
+    summary: str | None
+    content: str
+    primary_theme: str | None
+    concepts: list[str]
+    created_at_iso: str
+
+
+@dataclass(slots=True)
+class ProjectContextNoteInput:
+    """Resumo de outra nota ativa do projeto usada como contexto para a decisão."""
+
+    id: str
+    title: str
+    summary: str | None
+    content_excerpt: str
+    primary_theme: str | None
+    concepts: list[str]

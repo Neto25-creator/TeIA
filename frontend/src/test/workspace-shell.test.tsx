@@ -8,6 +8,8 @@ import {
   StatusIndicator,
 } from '@/components/common/StatusIndicator'
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell'
+import { EmptyWorkspaceChoice } from '@/components/workspace/EmptyWorkspaceChoice'
+import { useGoogleAuth } from '@/hooks/useGoogleAuth'
 import { useGraphEvents } from '@/hooks/useGraphEvents'
 import type { SSEEventPayload } from '@/types/api'
 
@@ -67,8 +69,41 @@ describe('Componentes comuns e WorkspaceShell', () => {
     expect(screen.getByText('#sqlalchemy')).toBeInTheDocument()
   })
 
-  it('renderiza WorkspaceShell com barra superior, badge Demo, tabs e palco', () => {
-    render(
+  it('renderiza WorkspaceShell em tela cheia com ilhas flutuantes, Spotlight e aba Conflitos condicional', () => {
+    const { rerender } = render(
+      <WorkspaceShell
+        activeView="graph"
+        onViewChange={() => {}}
+        theme="dark"
+        onToggleTheme={() => {}}
+        stats={{
+          total_notes: 15,
+          total_connections: 14,
+          open_conflicts: 0,
+          is_demo_active: true,
+        }}
+        notes={[]}
+        themes={[]}
+        onSelectNote={() => {}}
+        onSelectTheme={() => {}}
+        onAskMemory={() => {}}
+        onOpenNewNote={() => {}}
+        onExport={() => {}}
+        onRequestResetDemo={() => {}}
+        panelOpen={false}
+        onClosePanel={() => {}}
+        stageContent={<div>Palco de teste</div>}
+      />,
+    )
+
+    expect(screen.getByText('Trama')).toBeInTheDocument()
+    expect(screen.queryByText('Demo')).not.toBeInTheDocument()
+    expect(screen.queryByText('Conflitos')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Nota/i })).toBeInTheDocument()
+    expect(screen.getByText('Palco de teste')).toBeInTheDocument()
+
+    // Com conflitos reais abertos, exibe aba Conflitos com indicador
+    rerender(
       <WorkspaceShell
         activeView="graph"
         onViewChange={() => {}}
@@ -93,13 +128,9 @@ describe('Componentes comuns e WorkspaceShell', () => {
         stageContent={<div>Palco de teste</div>}
       />,
     )
+    expect(screen.getByText('Conflitos')).toBeInTheDocument()
 
-    expect(screen.getByText('Mapa Mental Vivo')).toBeInTheDocument()
-    expect(screen.getAllByText('Demo').length).toBeGreaterThan(0)
-    expect(screen.getByRole('button', { name: /Nova nota/i })).toBeInTheDocument()
-    expect(screen.getByText('Palco de teste')).toBeInTheDocument()
-
-    // Digita no campo de busca e clica fora: deve recolher e limpar a busca
+    // Digita no campo Spotlight e clica fora: deve recolher e limpar a busca
     const searchInput = screen.getByRole('combobox', {
       name: /Buscar notas, temas ou perguntar à memória/i,
     }) as HTMLInputElement
@@ -109,6 +140,37 @@ describe('Componentes comuns e WorkspaceShell', () => {
 
     fireEvent.pointerDown(screen.getByText('Palco de teste'))
     expect(searchInput.value).toBe('')
+  })
+
+  it('exibe chip do tema ativo dentro da busca e volta ao grafo completo ao remover', () => {
+    const onClearTheme = vi.fn()
+    render(
+      <WorkspaceShell
+        activeView="graph"
+        onViewChange={() => {}}
+        theme="dark"
+        onToggleTheme={() => {}}
+        stats={{ total_notes: 3, total_connections: 1, open_conflicts: 0, is_demo_active: false }}
+        notes={[]}
+        themes={[]}
+        onSelectNote={() => {}}
+        onSelectTheme={() => {}}
+        activeTheme="Engenharia de IA"
+        onClearTheme={onClearTheme}
+        onAskMemory={() => {}}
+        onOpenNewNote={() => {}}
+        onExport={() => {}}
+        onRequestResetDemo={() => {}}
+        panelOpen={false}
+        onClosePanel={() => {}}
+        stageContent={<div>Palco</div>}
+      />,
+    )
+
+    const chip = screen.getByRole('button', { name: /Remover filtro do tema Engenharia de IA/i })
+    expect(chip).toHaveTextContent('Engenharia de IA')
+    fireEvent.click(chip)
+    expect(onClearTheme).toHaveBeenCalledTimes(1)
   })
 
   it('useGraphEvents invalida cache do TanStack Query ao receber evento SSE note.processed', () => {
@@ -143,5 +205,47 @@ describe('Componentes comuns e WorkspaceShell', () => {
 
     unmount()
     expect(FakeEventSource.instances[0].closed).toBe(true)
+  })
+
+  it('EmptyWorkspaceChoice exibe opção de grafo próprio com login Google e Modo Demo gratuito', () => {
+    const onOwn = vi.fn()
+    const onDemo = vi.fn()
+
+    render(
+      <EmptyWorkspaceChoice
+        googleUser={null}
+        byokConfig={null}
+        freeNotesLimit={5}
+        freeNotesRemaining={4}
+        freeQueriesLimit={10}
+        loadingDemo={false}
+        onStartOwnGraph={onOwn}
+        onStartDemo={onDemo}
+      />,
+    )
+
+    expect(screen.getByRole('heading', { name: 'Trama' })).toBeInTheDocument()
+    expect(screen.getByText('4/5 inclusões hoje')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Entrar com Google e começar/i }))
+    expect(onOwn).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: /Explorar Modo Demo/i }))
+    expect(onDemo).toHaveBeenCalledTimes(1)
+  })
+
+  it('useGoogleAuth inicializa deslogado e expõe API de autenticação Google', () => {
+    let authApi: ReturnType<typeof useGoogleAuth> | null = null
+
+    function Harness() {
+      authApi = useGoogleAuth()
+      return <span>{authApi.googleUser ? authApi.googleUser.email : 'deslogado'}</span>
+    }
+
+    render(<Harness />)
+    expect(screen.getByText('deslogado')).toBeInTheDocument()
+    expect(typeof authApi!.signInWithGoogle).toBe('function')
+    expect(typeof authApi!.signOutGoogle).toBe('function')
+    expect(typeof authApi!.isFirebaseConfigured).toBe('boolean')
   })
 })

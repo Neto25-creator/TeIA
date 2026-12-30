@@ -64,3 +64,91 @@ def test_graph_structure_and_connection_curation_flows(
         normal_edge["target_note_id"],
     )
     assert db_session.get(RejectedPair, (note_a, note_b)) is not None
+
+
+def test_conflict_resolution_with_chosen_note_archives_other_and_records_decision(
+    client: TestClient,
+) -> None:
+    assert client.post("/api/demo/reset").status_code == 200
+    graph = client.get("/api/graph").json()
+    conflict_id = graph["conflicts"]["open_connection_ids"][0]
+    conflict = next(e for e in graph["edges"] if e["id"] == conflict_id)
+
+    chosen_id = conflict["target_note_id"]
+    discarded_id = conflict["source_note_id"]
+
+    resp = client.patch(
+        f"/api/connections/{conflict_id}",
+        json={"resolution": "resolved_evolution", "chosen_note_id": chosen_id},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "resolved_evolution"
+
+    # Card não escolhido some do grafo e da lista ativa
+    graph_after = client.get("/api/graph").json()
+    node_ids_after = {n["id"] for n in graph_after["nodes"]}
+    assert chosen_id in node_ids_after
+    assert discarded_id not in node_ids_after
+    assert graph_after["stats"]["total_notes"] == 14
+    assert graph_after["conflicts"]["open_count"] == 1
+
+    # Card escolhido registra a contradição de onde veio como decisão
+    chosen_detail = client.get(f"/api/notes/{chosen_id}").json()
+    assert len(chosen_detail["decisions"]) == 1
+    decision = chosen_detail["decisions"][0]
+    assert decision["discarded_note_id"] == discarded_id
+    assert decision["justification"] == conflict["justification"]
+    assert decision["discarded_title"]
+
+    # Escolher um ID que não pertence ao conflito retorna 400
+    second_conflict_id = graph["conflicts"]["open_connection_ids"][1]
+    bad = client.patch(
+        f"/api/connections/{second_conflict_id}",
+        json={"resolution": "resolved_evolution", "chosen_note_id": "id-inexistente"},
+    )
+    assert bad.status_code == 400
+
+
+def test_conflict_advise_returns_structured_ai_recommendation(
+    db_session: Session,
+    session_factory,
+) -> None:
+    from app.config import Settings
+    from app.db.database import get_db
+    from app.main import create_app
+    from tests.mocks import MockAiProvider
+
+    mock_ai = MockAiProvider()
+    app = create_app(
+        settings=Settings(
+            app_env="test",
+            database_url="sqlite:///:memory:",
+            auto_seed_demo=False,
+            enable_worker=False,
+            rate_limit_enabled=False,
+            require_auth_outside_demo=False,
+        ),
+        bootstrap_db=False,
+        ai_provider=mock_ai,
+        session_factory=session_factory,
+        start_worker=False,
+    )
+    app.dependency_overrides[get_db] = lambda: db_session
+
+    with TestClient(app) as local_client:
+        assert local_client.post("/api/demo/reset").status_code == 200
+        graph = local_client.get("/api/graph").json()
+        conflict_id = graph["conflicts"]["open_connection_ids"][0]
+        conflict = next(e for e in graph["edges"] if e["id"] == conflict_id)
+
+        advise_resp = local_client.post(f"/api/connections/{conflict_id}/advise")
+        assert advise_resp.status_code == 200
+        data = advise_resp.json()
+        assert data["connection_id"] == conflict_id
+        assert data["recommended_option"] == "B"
+        assert data["recommended_note_id"] == conflict["target_note_id"]
+        assert "Opção B" in data["reasoning"]
+        assert len(data["supporting_notes"]) == 2
+        assert all(n["id"] not in (conflict["source_note_id"], conflict["target_note_id"]) for n in data["supporting_notes"])
+
+    app.dependency_overrides.clear()

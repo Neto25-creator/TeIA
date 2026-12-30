@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, Literal
 
 from google import genai
 from google.genai import errors as genai_errors
@@ -11,14 +11,19 @@ from google.genai import types as genai_types
 
 from app.ai.prompts import (
     ANALYSIS_SYSTEM_INSTRUCTION,
+    CONFLICT_ADVICE_SYSTEM_INSTRUCTION,
     RAG_SYSTEM_INSTRUCTION,
+    build_conflict_advice_prompt,
     build_note_analysis_prompt,
     build_rag_query_prompt,
 )
 from app.ai.schemas import (
     CandidateNoteInput,
+    ConflictAdviceOutput,
+    ConflictOptionInput,
     NoteAnalysisOutput,
     NotePromptInput,
+    ProjectContextNoteInput,
     RagAnswerOutput,
     RagConflictContext,
     RagContextNote,
@@ -42,8 +47,29 @@ class AiQuotaExhaustedError(AiProviderError):
     """Erro quando a cota diária foi esgotada — requer pausa graciosa."""
 
 
+SupportedAiProvider = Literal["gemini", "openai", "claude", "deepseek"]
+SUPPORTED_AI_PROVIDERS: tuple[SupportedAiProvider, ...] = (
+    "gemini",
+    "openai",
+    "claude",
+    "deepseek",
+)
+
+
+def normalize_provider_name(raw: str | None) -> SupportedAiProvider:
+    """Valida e normaliza o identificador do provedor BYOK (padrão: gemini)."""
+    clean = (raw or "").strip().lower()
+    if not clean:
+        return "gemini"
+    if clean in SUPPORTED_AI_PROVIDERS:
+        return clean  # type: ignore[return-value]
+    raise AiConfigurationError(
+        f"Provedor de IA '{raw}' não suportado. Use: {', '.join(SUPPORTED_AI_PROVIDERS)}."
+    )
+
+
 class AiProvider(ABC):
-    """Abstração desacoplada para provedores de IA (Gemini real ou Mock em testes)."""
+    """Abstração desacoplada para provedores de IA (multi-provedor real ou Mock em testes)."""
 
     @abstractmethod
     async def embed_text(
@@ -52,6 +78,7 @@ class AiProvider(ABC):
         *,
         task_type: str = "RETRIEVAL_DOCUMENT",
         api_key_override: str | None = None,
+        provider_override: str | None = None,
     ) -> list[float]:
         """Gera vetor numérico de significado (embedding) para um texto."""
 
@@ -62,6 +89,7 @@ class AiProvider(ABC):
         candidates: list[CandidateNoteInput],
         *,
         api_key_override: str | None = None,
+        provider_override: str | None = None,
     ) -> NoteAnalysisOutput:
         """Executa análise unificada (título, resumo, conceitos, tema e relações) em 1 chamada."""
 
@@ -73,8 +101,22 @@ class AiProvider(ABC):
         conflicts: list[RagConflictContext],
         *,
         api_key_override: str | None = None,
+        provider_override: str | None = None,
     ) -> RagAnswerOutput:
         """Responde consulta RAG usando exclusivamente as notas enviadas."""
+
+    @abstractmethod
+    async def advise_conflict(
+        self,
+        option_a: ConflictOptionInput,
+        option_b: ConflictOptionInput,
+        conflict_justification: str,
+        project_notes: list[ProjectContextNoteInput],
+        *,
+        api_key_override: str | None = None,
+        provider_override: str | None = None,
+    ) -> ConflictAdviceOutput:
+        """Analisa Opção A vs Opção B diante do restante do projeto e recomenda o melhor caminho."""
 
 
 def _classify_genai_error(exc: Exception) -> AiProviderError:
@@ -123,6 +165,7 @@ class GeminiProvider(AiProvider):
         *,
         task_type: str = "RETRIEVAL_DOCUMENT",
         api_key_override: str | None = None,
+        provider_override: str | None = None,
     ) -> list[float]:
         client = self._build_client(api_key_override)
         try:
@@ -148,6 +191,7 @@ class GeminiProvider(AiProvider):
         candidates: list[CandidateNoteInput],
         *,
         api_key_override: str | None = None,
+        provider_override: str | None = None,
     ) -> NoteAnalysisOutput:
         client = self._build_client(api_key_override)
         prompt = build_note_analysis_prompt(note, candidates)
@@ -177,6 +221,7 @@ class GeminiProvider(AiProvider):
         conflicts: list[RagConflictContext],
         *,
         api_key_override: str | None = None,
+        provider_override: str | None = None,
     ) -> RagAnswerOutput:
         client = self._build_client(api_key_override)
         prompt = build_rag_query_prompt(question, context_notes, conflicts)
@@ -198,6 +243,39 @@ class GeminiProvider(AiProvider):
             raise _classify_genai_error(exc) from exc
 
         return _parse_structured_response(response, RagAnswerOutput)
+
+    async def advise_conflict(
+        self,
+        option_a: ConflictOptionInput,
+        option_b: ConflictOptionInput,
+        conflict_justification: str,
+        project_notes: list[ProjectContextNoteInput],
+        *,
+        api_key_override: str | None = None,
+        provider_override: str | None = None,
+    ) -> ConflictAdviceOutput:
+        client = self._build_client(api_key_override)
+        prompt = build_conflict_advice_prompt(
+            option_a, option_b, conflict_justification, project_notes
+        )
+
+        try:
+            response = await client.aio.models.generate_content(
+                model=self.settings.gemini_generation_model,
+                contents=prompt,
+                config=genai_types.GenerateContentConfig(
+                    system_instruction=CONFLICT_ADVICE_SYSTEM_INSTRUCTION,
+                    temperature=0.2,
+                    response_mime_type="application/json",
+                    response_schema=ConflictAdviceOutput,
+                ),
+            )
+        except genai_errors.APIError as exc:
+            raise _classify_genai_error(exc) from exc
+        except Exception as exc:
+            raise _classify_genai_error(exc) from exc
+
+        return _parse_structured_response(response, ConflictAdviceOutput)
 
 
 def _parse_structured_response(response: Any, schema_cls: type[Any]) -> Any:

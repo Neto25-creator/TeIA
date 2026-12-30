@@ -1,101 +1,170 @@
-# Mapa Mental Vivo
+<div align="center">
 
-Sistema de memória viva e autoorganizável que transforma anotações soltas (texto livre, trechos de código e links externos) em um **grafo semântico interativo** — descobrindo conexões explicadas, detectando **contradições reais** ao longo do tempo e respondendo perguntas **exclusivamente** a partir da base do usuário (RAG fiel anti-alucinação).
+# Trama
 
----
+**Sua memória técnica viva — conectada, sem ruído e fiel às suas próprias decisões.**
 
-## Principais Funcionalidades
+Capture ideias, trechos de código e links. O **Trama** organiza tudo automaticamente em um mapa vivo em **Liquid Glass**, encontra contradições reais entre o que você decidiu antes e agora, e responde perguntas citando apenas as suas próprias notas.
 
-- **Captura sem atrito (`F01–F05`):** registre texto, código ou URLs externas sem pastas nem tags obrigatórias; o conteúdo original nunca é alterado pela IA.
-- **Pipeline econômico em 2 chamadas Gemini (`F06–F09`):**
-  1. Vetorização (`gemini-embedding-001`) com cache em banco + busca por similaridade de cosseno em memória via `numpy` (< 2 ms).
-  2. Chamada única unificada ao `gemini-3.5-flash-lite` com **JSON Schema (Structured Output)** e validação **Pydantic v2** gerando título, resumo, conceitos normalizados, tema principal e relações classificadas (`complement`, `thematic`, `evolution`, `contradiction`).
-- **Controle rigoroso de ruído (`F10–F12`):** limiares de confiança (`>= 0.72` para ligações normais, `>= 0.80` para contradições), teto de 4 conexões automáticas por nota e tabela `rejected_pairs` garantindo que conexões descartadas nunca voltem.
-- **Central de Contradições (`F08`, `F11`):** compara lado a lado as ideias conflitantes e permite resolver como *Mudei de ideia* (vira relação de Evolução), *Contextos diferentes* ou *Falso alerta*.
-- **Consulta fiel à memória (`F15` — RAG com expansão de 1 salto):** trava anti-alucinação pré-chamada (`< 0.45` recusa sem chamar o LLM), expansão de 1 salto no grafo incluindo contradições abertas e validação estrita dos IDs citados.
-- **Tempo real leve via SSE:** fila persistente no próprio banco (`processing_jobs`) consumida por um worker `asyncio` integrado ao FastAPI (sem Redis/Celery/Docker), com retry/backoff (`5s → 15s → 45s`) e atualizações ao vivo via `GET /api/events`.
-- **Modo Demonstração instantâneo (`F16`) e Exportação (`F17`):** nasce populado com 15 notas curadas, embeddings pré-salvos, conexões e 2 contradições reais (0 chamadas de IA ao abrir), com exportação portátil em JSON e Markdown.
+<br />
 
----
+![React 19](https://img.shields.io/badge/React_19-08090a?style=flat-square&logo=react&logoColor=61DAFB)
+![TypeScript](https://img.shields.io/badge/TypeScript-08090a?style=flat-square&logo=typescript&logoColor=3178C6)
+![FastAPI](https://img.shields.io/badge/FastAPI-08090a?style=flat-square&logo=fastapi&logoColor=009688)
+![Neon Postgres](https://img.shields.io/badge/Neon_Postgres-08090a?style=flat-square&logo=postgresql&logoColor=4169E1)
+![Firebase Auth](https://img.shields.io/badge/Firebase_Auth-08090a?style=flat-square&logo=firebase&logoColor=FFCA28)
+![Multi-IA BYOK](https://img.shields.io/badge/Multi--IA-Gemini_%7C_GPT_%7C_Claude_%7C_DeepSeek-08090a?style=flat-square)
 
-## Arquitetura e Decisões Técnicas
+<br />
 
-| Camada | Stack | Trade-off e Motivo |
-| :--- | :--- | :--- |
-| **Frontend** | React 19 + Vite + TypeScript + Tailwind CSS v4 + Liquid Glass UI + `react-force-graph-2d` + TanStack Query | Canvas 2D leve (roda fluido sem GPU dedicada), controles em vidro WebGL2 copiados verbatim e painéis laterais lisos. |
-| **Backend** | Python 3.12+ + FastAPI + Pydantic v2 + `google-genai` + `numpy` + `httpx` + `trafilatura` | Assíncrono, OpenAPI/Swagger automático em `/docs` e filtro vetorial em RAM antes do LLM para economizar ~75% de cota. |
-| **Banco** | SQLAlchemy 2.0 + Alembic (SQLite local / PostgreSQL na nuvem) | Zero instalação local; migração para Neon/Supabase apenas trocando `DATABASE_URL`. |
-| **Fila & Tempo Real** | Tabela `processing_jobs` + Worker `asyncio` + SSE (`/api/events`) | Retoma jobs após restart e atualiza o grafo ao vivo sem Redis, Celery ou WebSockets. |
-| **Segurança** | Defesa anti-SSRF, anti-Prompt Injection, Rate Limit por IP e BYOK em `sessionStorage` | Bloqueia IPs privados/metadados em links (`F03`), valida saídas por JSON Schema e impede estouro de cota pública. |
+<img src="docs/media/hero-trama.png" alt="Trama — Grafo Vivo em Liquid Glass" width="100%" />
+
+</div>
 
 ---
 
-## Como Rodar Localmente
+## Por que o Trama existe?
 
-### Pré-requisitos
-- **Python 3.12+** e **`uv`** (`pip install uv`)
-- **Node.js 20+** e **`npm`**
-- Chave gratuita da API Gemini criada no [Google AI Studio](https://aistudio.google.com/) **sem faturamento vinculado** (garantia de custo R\$ 0).
+Ferramentas comuns de anotações acumulam texto até virarem um arquivo morto: você anota uma decisão técnica hoje, muda de ideia semanas depois e, quando precisa lembrar qual caminho escolheu, encontra versões conflitantes espalhadas em pastas.
 
-### 1. Configurar variáveis de ambiente do backend
-Copie `backend/.env.example` para `backend/.env` e adicione sua chave:
+O **Trama** resolve isso tratando sua base como uma **rede viva de conhecimento**:
 
-```env
-GEMINI_API_KEY=sua-chave-gratuita-aqui
+- **Zero organização manual:** cada nova nota (texto, código ou link público) é sintetizada, classificada por tema e conectada semanticamente às notas certas em segundo plano.
+- **Memória que aponta contradições:** quando uma nova decisão contradiz algo que você definiu antes, o Trama destaca o conflito para você escolher qual caminho seguir — arquivando a opção descartada no histórico da escolhida.
+- **Respostas 100% fundamentadas:** ao consultar sua memória, a IA só responde com base nas suas notas e mostra exatamente quais registros embasaram a resposta.
+
+---
+
+## Funcionalidades em ação
+
+### 1. Grafo Vivo & Painel Editorial
+
+<p align="center">
+  <img src="docs/media/01-grafo-vivo.gif" alt="Grafo Vivo e Painel Editorial em Liquid Glass" width="92%" />
+</p>
+
+- **O que faz:** exibe suas ideias em tela cheia, agrupadas por zonas temáticas atmosféricas (sem caixas pesadas) com cards em **Liquid Glass** hierarquizados por relevância. Ao passar o mouse ou clicar, o card e seus vizinhos acendem em azul translúcido enquanto o painel lateral editorial desliza à direita com o texto limpo, síntese e conexões.
+- **Como faz:** o frontend usa **React Flow v13** com seletores booleanos de zoom (`useViewportStore`) e layout anti-sobreposição que permite arrastar grupos e cards livremente sem colisão. Novas conexões chegam em tempo real via **Server-Sent Events (SSE)** conforme o worker conclui a análise.
+
+---
+
+### 2. Contradições reais & Parecer da IA
+
+<p align="center">
+  <img src="docs/media/02-conflitos-ia.gif" alt="Resolução de Contradições com Ajuda da IA" width="92%" />
+</p>
+
+- **O que faz:** detecta conflitos diretos entre decisões (ex.: *"Evitar ORM"* vs. *"Adotar SQLAlchemy 2.0"*). Na aba **Conflitos**, você compara **Opção A** e **Opção B** lado a lado, pode clicar em **Pedir ajuda da IA** para receber um parecer considerando todo o restante do projeto, e escolhe qual caminho seguir. A opção descartada sai do grafo e fica registrada como histórico de decisão dentro do card escolhido.
+- **Como faz:** o pipeline de análise aplica limiares rígidos de confiança (`>= 0.80` para contradições) e memória de pares rejeitados (`rejected_pairs`). Ao clicar em **Pedir ajuda da IA**, `POST /api/connections/{id}/advise` envia Opção A, Opção B e até 20 notas ativas do projeto com saída estruturada validada em **Pydantic v2**.
+
+---
+
+### 3. Spotlight `⌘K` & Consulta Fiel à Memória (RAG)
+
+<p align="center">
+  <img src="docs/media/03-busca-rag.gif" alt="Busca Spotlight e Síntese RAG da Memória" width="92%" />
+</p>
+
+- **O que faz:** uma única barra flutuante central (`Ctrl/⌘ K`) unifica busca instantânea de notas, filtro por tema (com chip removível dentro do input) e perguntas em linguagem natural à sua base. As respostas listam as fontes citadas com relevância e iluminam diretamente os cards correspondentes no grafo.
+- **Como faz:** `POST /api/query` vetoriza a pergunta, calcula similaridade de cosseno em memória com **NumPy**, aplica **trava anti-alucinação pré-chamada** (`< 0.45` recusa sem chamar o LLM), expande **1 salto no grafo** para incluir vizinhos relevantes e valida estritamente os IDs citados pela IA.
+
+---
+
+### 4. Lista Editorial & Multi-IA (BYOK)
+
+<p align="center">
+  <img src="docs/media/04-lista-multi-ia.gif" alt="Lista Editorial estilo Linear/Raycast e Seletor Multi-IA" width="92%" />
+</p>
+
+- **O que faz:** além do grafo, a aba **Lista** organiza suas notas em coluna única centralizada (estilo Linear/Raycast) com abas *Por tema · Recentes · Mais conectadas* e leitura em drawer lateral com botão **Ver no grafo**. No menu `⋯`, você escolhe qual IA conectar (**Gemini, ChatGPT, Claude ou DeepSeek**) ou experimenta o **Modo Demo** gratuito sem criar conta.
+- **Como faz:** o roteador multi-provedor (`MultiAiProvider`) aceita sua própria API key (**BYOK**) por cabeçalhos efêmeros (`X-AI-Provider` / `X-AI-Api-Key`), mantida apenas no `sessionStorage` do navegador e na RAM durante o job — nunca gravada em banco nem em logs.
+
+---
+
+## Como funciona por baixo dos panos
+
+```mermaid
+flowchart LR
+  A["Captura<br/>Texto · Código · Link"] --> B["Extrator Anti-SSRF<br/>+ Fila persistente SQL"]
+  B --> C["Worker asyncio<br/>(backoff exponencial)"]
+  C --> D["Estágio 1–2<br/>Embeddings + Cosseno NumPy"]
+  D --> E["Estágio 3<br/>JSON Schema + Pydantic v2"]
+  E --> F["Banco isolado (owner_uid)<br/>Neon Postgres / SQLite"]
+  F --> G["SSE ao vivo<br/>Grafo · Lista · Conflitos"]
 ```
 
-### 2. Iniciar o Backend (Terminal 1)
-```powershell
+1. **Captura instantânea:** salvar uma nota grava no banco e enfileira um `processing_job` na mesma transação — a interface nunca trava esperando a IA.
+2. **Pré-filtro vetorial local (custo mínimo):** antes de acionar o modelo generativo, o backend filtra apenas as notas candidatas mais próximas com **NumPy** em memória.
+3. **1 chamada estruturada por nota:** título sugerido, resumo, conceitos normalizados, tema principal e relações (complemento, afinidade, evolução ou contradição) vêm em um único JSON validado por **Pydantic v2**.
+4. **Atualização em tempo real:** o worker publica eventos `note.processed` no barramento **SSE** (`/api/events`) e o grafo atualiza automaticamente.
+
+---
+
+## Arquitetura & Stack
+
+| Camada | Tecnologias |
+| :--- | :--- |
+| **Frontend** | React 19, TypeScript, Vite 6, Tailwind CSS v4, React Flow v13, TanStack Query, Liquid Glass UI (WebGL2) |
+| **Backend** | Python 3.12+, FastAPI, SQLAlchemy 2.0, Alembic, Pydantic v2, NumPy, Trafilatura, Worker `asyncio` + SSE |
+| **Banco de Dados** | PostgreSQL serverless no **Neon** (`psycopg` v3) em produção · **SQLite** no desenvolvimento local |
+| **Autenticação** | **Firebase Auth (Google Sign-In)** com validação pública RS256 no backend (sem chave privada em disco) |
+| **IA (Multi-provedor)** | **Gemini** (`google-genai`), **OpenAI (ChatGPT)**, **Claude (Anthropic)** e **DeepSeek** via BYOK |
+
+---
+
+## Segurança & Privacidade
+
+- **Isolamento por usuário (`owner_uid`):** cada conta Google acessa exclusivamente suas próprias notas, conexões, exportações e consultas RAG. Escritas fora do Modo Demo exigem token Firebase válido (`401 Unauthorized`).
+- **BYOK efêmero:** chaves de IA ficam apenas no `sessionStorage` do navegador (com proteção anti-autofill) e são descartadas da memória do backend logo após o processamento.
+- **Proteção anti-SSRF:** o extrator de links valida protocolo, resolve DNS e bloqueia IPs privados, loopback (`127.0.0.1`, `::1`) e endpoints de metadados (`169.254.169.254`) em todos os redirecionamentos.
+- **Anti-Prompt Injection:** textos externos são isolados em delimitadores XML sanitizados e toda resposta da IA passa por validação rígida de JSON Schema.
+- **Rate Limit & Headers:** controle de taxa por IP na cota gratuita + `X-Content-Type-Options`, `X-Frame-Options` e `Referrer-Policy`.
+
+---
+
+## Rodando localmente
+
+### Pré-requisitos
+- **Python 3.12+** com [`uv`](https://docs.astral.sh/uv/)
+- **Node.js 20+** com `npm`
+
+### 1. Backend (`FastAPI`)
+
+```bash
 cd backend
+cp .env.example .env
+# Preencha GEMINI_API_KEY (opcional para o Demo) e FIREBASE_PROJECT_ID no backend/.env
 uv sync
 uv run alembic upgrade head
 uv run uvicorn app.main:app --reload
 ```
-- API ativa em `http://127.0.0.1:8000`
-- Documentação Swagger: `http://127.0.0.1:8000/docs`
-- Health check: `http://127.0.0.1:8000/api/health`
 
-### 3. Iniciar o Frontend (Terminal 2)
-```powershell
+API disponível em `http://127.0.0.1:8000` (documentação interativa em `/docs`).
+
+### 2. Frontend (`React + Vite`)
+
+```bash
 cd frontend
+cp .env.example .env.local
+# Preencha as variáveis VITE_FIREBASE_* no frontend/.env.local
 npm install
 npm run dev
 ```
-- Interface ativa em `http://localhost:5173` (o proxy do Vite encaminha `/api` para `127.0.0.1:8000` automaticamente).
 
----
+Interface disponível em `http://localhost:5173`.
 
-## Como Rodar os Testes
+### 3. Testes automatizados
 
-### Suíte padrão do Backend (0 chamadas reais de IA)
-```powershell
-cd backend
-uv run pytest -v
-```
-Cobre CRUD, cascata SQLite, migrações Alembic, Seed Demo, exportação, bloqueio anti-SSRF, similaridade `numpy`, filtros de ruído, worker `asyncio` com simulação `429`/backoff, RAG com `MockAiProvider`, SSE e rate limit/BYOK.
+```bash
+# Backend (64 testes: CRUD, anti-SSRF, multi-IA, RAG, Firebase JWT, isolamento e conflitos)
+cd backend && uv run pytest -v
 
-### Eval Suite real na API Gemini (sob demanda)
-Usa a `GEMINI_API_KEY` de `backend/.env` para validar conexões reais, contradição vs. complemento e recusa anti-alucinação:
-```powershell
-cd backend
-uv run pytest -m eval -v
-```
-
-### Testes e Build do Frontend
-```powershell
-cd frontend
-npm run test
-npm run build
+# Frontend (19 testes + build de produção TypeScript/Vite)
+cd frontend && npm run test && npm run build
 ```
 
 ---
 
-## Deploy Gratuito (R\$ 0/mês)
-
-1. **Banco PostgreSQL gratuito (Neon ou Supabase):** crie um banco gratuito e copie a `DATABASE_URL` (`postgresql+psycopg://...` ou `postgresql://...`).
-2. **Backend no Render (Web Service Free):** importe o repositório usando o arquivo [render.yaml](render.yaml) na raiz e preencha no painel do Render:
-   - `DATABASE_URL` (string do Neon/Supabase)
-   - `FRONTEND_URL` (URL exata da Vercel, ex.: `https://seu-app.vercel.app`)
-   - `GEMINI_API_KEY` (chave gratuita sem cartão)
-3. **Frontend na Vercel (Hobby Free):** importe a pasta `frontend/` (com [frontend/vercel.json](frontend/vercel.json)) e configure a variável de ambiente:
-   - `VITE_API_URL=https://seu-backend.onrender.com`
+<div align="center">
+  <sub>Construído com foco em clareza, velocidade e controle real sobre o próprio conhecimento.</sub>
+</div>

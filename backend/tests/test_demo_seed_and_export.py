@@ -52,6 +52,27 @@ def test_demo_seed_reset_creates_curated_graph_with_two_contradictions(
     )
 
 
+def test_workspace_clear_empties_graph_and_default_settings_start_clean(
+    client: TestClient,
+) -> None:
+    from app.config import Settings
+
+    assert Settings(_env_file=None).auto_seed_demo is False
+
+    client.post("/api/demo/reset")
+    assert client.get("/api/health").json()["notes_count"] == 15
+
+    cleared = client.post("/api/workspace/clear")
+    assert cleared.status_code == 200
+    assert cleared.json() == {"status": "cleared", "notes_deleted": 15}
+
+    health = client.get("/api/health").json()
+    assert health["notes_count"] == 0
+    assert health["demo_active"] is False
+    assert health["free_notes_limit"] == 5
+    assert health["free_queries_limit"] == 10
+
+
 def test_export_json_and_markdown(client: TestClient) -> None:
     client.post("/api/demo/reset")
 
@@ -66,7 +87,7 @@ def test_export_json_and_markdown(client: TestClient) -> None:
     md_resp = client.get("/api/export", params={"format": "markdown"})
     assert md_resp.status_code == 200
     assert "text/markdown" in md_resp.headers["content-type"]
-    assert "# Mapa Mental Vivo — Exportação da Base de Conhecimento" in md_resp.text
+    assert "# Trama — Exportação da Base de Conhecimento" in md_resp.text
     assert "## Conexões e Contradições" in md_resp.text
     assert "SQLAlchemy 2.0" in md_resp.text
 

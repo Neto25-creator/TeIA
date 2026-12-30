@@ -1,4 +1,5 @@
 import type {
+  ConflictAdviceResponse,
   ConnectionRead,
   ConnectionUpdatePayload,
   DemoResetResponse,
@@ -10,9 +11,24 @@ import type {
   NoteUpdatePayload,
   QueryResponse,
   SourceType,
+  WorkspaceClearResponse,
 } from '@/types/api'
 
+export type AiProviderId = 'gemini' | 'openai' | 'claude' | 'deepseek'
+
+export interface ByokConfig {
+  provider: AiProviderId
+  apiKey: string
+}
+
 export const BYOK_STORAGE_KEY = 'mmv:byok-gemini-key'
+export const BYOK_CONFIG_STORAGE_KEY = 'mmv:byok-ai-config'
+
+const VALID_PROVIDERS: readonly AiProviderId[] = ['gemini', 'openai', 'claude', 'deepseek']
+
+export function isAiProviderId(value: unknown): value is AiProviderId {
+  return typeof value === 'string' && VALID_PROVIDERS.includes(value as AiProviderId)
+}
 
 export class ApiError extends Error {
   readonly status: number
@@ -32,25 +48,77 @@ export function getApiBaseUrl(): string {
   return configured.replace(/\/+$/, '')
 }
 
-export function getStoredByokKey(): string | null {
+export function getStoredByokConfig(): ByokConfig | null {
   try {
-    const key = sessionStorage.getItem(BYOK_STORAGE_KEY)?.trim()
-    return key || null
+    const raw = sessionStorage.getItem(BYOK_CONFIG_STORAGE_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw) as { provider?: unknown; apiKey?: unknown }
+      const apiKey = typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : ''
+      if (apiKey && isAiProviderId(parsed.provider)) {
+        return { provider: parsed.provider, apiKey }
+      }
+    }
+    // Retrocompatibilidade com sessões antigas salvas na chave legada
+    const legacy = sessionStorage.getItem(BYOK_STORAGE_KEY)?.trim()
+    if (legacy) {
+      return { provider: 'gemini', apiKey: legacy }
+    }
+    return null
   } catch {
     return null
   }
 }
 
-export function setStoredByokKey(key: string | null): void {
+export function setStoredByokConfig(config: ByokConfig | null): void {
   try {
-    const trimmed = key?.trim()
-    if (!trimmed) {
+    const trimmed = config?.apiKey?.trim()
+    if (!config || !trimmed) {
+      sessionStorage.removeItem(BYOK_CONFIG_STORAGE_KEY)
       sessionStorage.removeItem(BYOK_STORAGE_KEY)
-    } else {
+      return
+    }
+    sessionStorage.setItem(
+      BYOK_CONFIG_STORAGE_KEY,
+      JSON.stringify({ provider: config.provider, apiKey: trimmed }),
+    )
+    if (config.provider === 'gemini') {
       sessionStorage.setItem(BYOK_STORAGE_KEY, trimmed)
+    } else {
+      sessionStorage.removeItem(BYOK_STORAGE_KEY)
     }
   } catch {
     // Ambientes restritos sem sessionStorage ignoram silenciosamente.
+  }
+}
+
+export function getStoredByokKey(): string | null {
+  return getStoredByokConfig()?.apiKey ?? null
+}
+
+export function setStoredByokKey(key: string | null): void {
+  const trimmed = key?.trim()
+  if (!trimmed) {
+    setStoredByokConfig(null)
+  } else {
+    setStoredByokConfig({ provider: 'gemini', apiKey: trimmed })
+  }
+}
+
+export type AuthTokenProvider = () => Promise<string | null>
+
+let authTokenProvider: AuthTokenProvider | null = null
+
+export function setAuthTokenProvider(provider: AuthTokenProvider | null): void {
+  authTokenProvider = provider
+}
+
+async function resolveAuthHeader(): Promise<string | null> {
+  if (!authTokenProvider) return null
+  try {
+    const token = await authTokenProvider()
+    return token && token.trim() ? `Bearer ${token.trim()}` : null
+  } catch {
+    return null
   }
 }
 
@@ -63,9 +131,20 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('Content-Type', 'application/json')
   }
 
-  const byok = getStoredByokKey()
+  if (!headers.has('Authorization')) {
+    const authHeader = await resolveAuthHeader()
+    if (authHeader) {
+      headers.set('Authorization', authHeader)
+    }
+  }
+
+  const byok = getStoredByokConfig()
   if (byok) {
-    headers.set('X-Gemini-Api-Key', byok)
+    headers.set('X-AI-Provider', byok.provider)
+    headers.set('X-AI-Api-Key', byok.apiKey)
+    if (byok.provider === 'gemini') {
+      headers.set('X-Gemini-Api-Key', byok.apiKey)
+    }
   }
 
   const url = `${getApiBaseUrl()}${path}`
@@ -160,6 +239,12 @@ export const apiClient = {
       method: 'DELETE',
     }),
 
+  adviseConflict: (connectionId: string) =>
+    apiRequest<ConflictAdviceResponse>(
+      `/api/connections/${encodeURIComponent(connectionId)}/advise`,
+      { method: 'POST' },
+    ),
+
   queryMemory: (question: string, signal?: AbortSignal) =>
     apiRequest<QueryResponse>('/api/query', {
       method: 'POST',
@@ -172,8 +257,36 @@ export const apiClient = {
       method: 'POST',
     }),
 
+  clearWorkspace: () =>
+    apiRequest<WorkspaceClearResponse>('/api/workspace/clear', {
+      method: 'POST',
+    }),
+
   getExportUrl: (format: 'json' | 'markdown') =>
     `${getApiBaseUrl()}/api/export?format=${format}`,
+
+  downloadExport: async (format: 'json' | 'markdown') => {
+    const headers = new Headers({
+      Accept: format === 'markdown' ? 'text/markdown' : 'application/json',
+    })
+    const authHeader = await resolveAuthHeader()
+    if (authHeader) {
+      headers.set('Authorization', authHeader)
+    }
+    const response = await fetch(`${getApiBaseUrl()}/api/export?format=${format}`, { headers })
+    if (!response.ok) {
+      throw new ApiError(response.status, `Falha ao exportar (${response.status}).`)
+    }
+    const blob = await response.blob()
+    const blobUrl = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = blobUrl
+    anchor.download = format === 'markdown' ? 'trama.md' : 'trama.json'
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000)
+  },
 
   getEventsUrl: () => `${getApiBaseUrl()}/api/events`,
 }

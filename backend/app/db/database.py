@@ -7,7 +7,7 @@ from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.config import get_settings
+from app.config import get_settings, normalize_sqlalchemy_url
 
 
 class Base(DeclarativeBase):
@@ -21,25 +21,27 @@ def _enable_sqlite_foreign_keys(dbapi_connection: Any, _connection_record: Any) 
 
 
 def create_db_engine(database_url: str) -> Engine:
-    """Cria engine compatível com SQLite local e PostgreSQL na nuvem."""
-    is_sqlite = database_url.startswith("sqlite")
+    """Cria engine compatível com SQLite local e PostgreSQL (Neon) na nuvem."""
+    normalized_url = normalize_sqlalchemy_url(database_url)
+    is_sqlite = normalized_url.startswith("sqlite")
     kwargs: dict[str, Any] = {}
 
     if is_sqlite:
         kwargs["connect_args"] = {"check_same_thread": False}
-        if database_url in ("sqlite://", "sqlite:///:memory:"):
+        if normalized_url in ("sqlite://", "sqlite:///:memory:"):
             kwargs["poolclass"] = StaticPool
     else:
         kwargs["pool_pre_ping"] = True
+        kwargs["pool_recycle"] = 240
 
-    db_engine = create_engine(database_url, **kwargs)
+    db_engine = create_engine(normalized_url, **kwargs)
     if is_sqlite:
         event.listen(db_engine, "connect", _enable_sqlite_foreign_keys)
     return db_engine
 
 
 settings = get_settings()
-engine = create_db_engine(settings.database_url)
+engine = create_db_engine(settings.sqlalchemy_database_url)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
 

@@ -51,19 +51,26 @@ function isValidHttpUrl(raw: string): boolean {
 
 export interface NoteCapturePanelProps {
   onCreated: (note: NoteRead) => void
+  requiresAuth?: boolean
+  onRequireAuth?: () => void
 }
 
 /**
  * Painel de captura rápida (F01, F02, F03).
  * Contém o ÚNICO GlassActionButton da tela (Plano 05 Seção 2 regra 5).
  */
-export function NoteCapturePanel({ onCreated }: NoteCapturePanelProps) {
+export function NoteCapturePanel({
+  onCreated,
+  requiresAuth = false,
+  onRequireAuth,
+}: NoteCapturePanelProps) {
   const [sourceType, setSourceType] = useState<SourceType>('text')
   const [title, setTitle] = useState('')
   const [content, setContent] = useState('')
   const [urlInput, setUrlInput] = useState('')
   const [codeLanguage, setCodeLanguage] = useState<string>('auto')
   const [urlInvalid, setUrlInvalid] = useState(false)
+  const [urlErrorShown, setUrlErrorShown] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
 
   const createNoteMutation = useCreateNoteMutation()
@@ -71,6 +78,12 @@ export function NoteCapturePanel({ onCreated }: NoteCapturePanelProps) {
   const handleSubmit = async () => {
     setFormError(null)
     setUrlInvalid(false)
+
+    if (requiresAuth) {
+      setFormError('Entre com sua conta Google para salvar ideias no seu grafo.')
+      onRequireAuth?.()
+      throw new Error('Login necessário')
+    }
 
     if (sourceType === 'link') {
       if (!urlInput.trim() || !isValidHttpUrl(urlInput)) {
@@ -133,6 +146,7 @@ export function NoteCapturePanel({ onCreated }: NoteCapturePanelProps) {
             setSourceType(next)
             setFormError(null)
             setUrlInvalid(false)
+            setUrlErrorShown(false)
           }}
           options={SOURCE_OPTIONS}
         />
@@ -173,8 +187,12 @@ export function NoteCapturePanel({ onCreated }: NoteCapturePanelProps) {
             clearLabel="Limpar URL"
             required
           />
-          <GlassInputError match>
-            Informe uma URL pública válida (links internos são bloqueados).
+          <GlassInputError
+            match
+            onShownChange={setUrlErrorShown}
+            className="max-w-full !whitespace-normal text-center text-xs leading-4"
+          >
+            Informe uma URL pública válida.
           </GlassInputError>
         </Field>
       )}
@@ -189,27 +207,29 @@ export function NoteCapturePanel({ onCreated }: NoteCapturePanelProps) {
         />
       )}
 
-      <NoteComposerArea
-        id="note-content-composer"
-        label={
-          sourceType === 'code'
-            ? 'Trecho de código'
-            : sourceType === 'link'
-              ? 'Notas complementares (opcional)'
-              : 'Conteúdo da nota'
-        }
-        value={content}
-        onChange={setContent}
-        sourceType={sourceType}
-        required={sourceType !== 'link'}
-        placeholder={
-          sourceType === 'code'
-            ? 'Cole seu snippet, função ou decisão técnica…'
-            : sourceType === 'link'
-              ? 'Anote por que este link é importante ou deixe vazio para extração automática…'
-              : 'Registre uma ideia, aprendizado, decisão ou hipótese sem precisar categorizar…'
-        }
-      />
+      <div className={urlErrorShown && sourceType === 'link' ? 'mt-6 transition-[margin] duration-200' : 'transition-[margin] duration-200'}>
+        <NoteComposerArea
+          id="note-content-composer"
+          label={
+            sourceType === 'code'
+              ? 'Trecho de código'
+              : sourceType === 'link'
+                ? 'Notas complementares (opcional)'
+                : 'Conteúdo da nota'
+          }
+          value={content}
+          onChange={setContent}
+          sourceType={sourceType}
+          required={sourceType !== 'link'}
+          placeholder={
+            sourceType === 'code'
+              ? 'Cole seu snippet, função ou decisão técnica…'
+              : sourceType === 'link'
+                ? 'Anote por que este link é importante ou deixe vazio para extração automática…'
+                : 'Registre uma ideia, aprendizado, decisão ou hipótese sem precisar categorizar…'
+          }
+        />
+      </div>
 
       {formError && (
         <p

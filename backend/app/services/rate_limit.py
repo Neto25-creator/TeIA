@@ -52,8 +52,8 @@ class InMemoryRateLimiter:
                     raise HTTPException(
                         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                         detail=(
-                            f"Limite de uso atingido ({rule.label}). "
-                            "Aguarde ou informe sua própria chave gratuita do Gemini (BYOK) nas opções."
+                            f"Limite gratuito atingido ({rule.label}). "
+                            "Aguarde ou conecte sua própria chave BYOK (Gemini, ChatGPT, Claude ou DeepSeek) nas opções."
                         ),
                         headers={"Retry-After": str(retry_after)},
                     )
@@ -63,6 +63,21 @@ class InMemoryRateLimiter:
                 bucket_key = f"{key}:{rule.window_seconds}"
                 bucket = self._buckets.setdefault(bucket_key, deque())
                 bucket.append(now)
+
+    def remaining(self, key: str, rule: RateLimitRule) -> int:
+        """Retorna quantas requisições ainda restam na janela especificada (sem consumir cota)."""
+        if not self.enabled:
+            return rule.max_requests
+        now = time.monotonic()
+        with self._lock:
+            bucket_key = f"{key}:{rule.window_seconds}"
+            bucket = self._buckets.get(bucket_key)
+            if bucket is None:
+                return rule.max_requests
+            cutoff = now - rule.window_seconds
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            return max(0, rule.max_requests - len(bucket))
 
 
 # Regras exatas definidas no Plano 06 Seção 2

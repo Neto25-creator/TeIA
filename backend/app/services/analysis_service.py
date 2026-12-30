@@ -20,6 +20,7 @@ from app.db.models import (
     Note,
     NoteStatus,
     RejectedPair,
+    owner_filter,
     utc_now,
 )
 from app.services.note_service import _derive_provisional_title
@@ -67,6 +68,7 @@ async def process_note_pipeline(
     ai_provider: AiProvider,
     settings: Settings,
     api_key_override: str | None = None,
+    provider_override: str | None = None,
 ) -> NoteProcessingResult:
     """Executa o pipeline completo de 3 estágios (máx. 2 chamadas de IA)."""
     note = db.get(Note, note_id)
@@ -92,6 +94,7 @@ async def process_note_pipeline(
             _build_embedding_input(note),
             task_type="RETRIEVAL_DOCUMENT",
             api_key_override=api_key_override,
+            provider_override=provider_override,
         )
         note.embedding_json = embedding
         db.flush()
@@ -102,6 +105,8 @@ async def process_note_pipeline(
         db.scalars(
             select(Note).where(
                 Note.id != note.id,
+                owner_filter(Note.owner_uid, note.owner_uid),
+                Note.archived.is_(False),
                 Note.embedding_json.is_not(None),
             )
         ).all()
@@ -161,6 +166,7 @@ async def process_note_pipeline(
         prompt_note,
         candidate_inputs,
         api_key_override=api_key_override,
+        provider_override=provider_override,
     )
 
     approved_relations = filter_relations(
@@ -235,6 +241,7 @@ async def process_note_pipeline(
 
         db.add(
             Connection(
+                owner_uid=note.owner_uid,
                 source_note_id=note.id,
                 target_note_id=rel.target_note_id,
                 type=rel.connection_type.value,

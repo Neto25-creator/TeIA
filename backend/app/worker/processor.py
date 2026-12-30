@@ -53,12 +53,23 @@ class BackgroundWorker:
         self._task: asyncio.Task[None] | None = None
         # Chaves BYOK efêmeras apenas em memória (nunca persistidas no banco nem escritas em logs)
         self._ephemeral_api_keys: dict[str, str] = {}
+        self._ephemeral_providers: dict[str, str] = {}
 
-    def set_ephemeral_api_key(self, note_id: str, api_key: str | None) -> None:
-        """Associa temporariamente uma chave BYOK em RAM para o processamento de uma nota."""
+    def set_ephemeral_api_key(
+        self,
+        note_id: str,
+        api_key: str | None,
+        provider: str | None = None,
+    ) -> None:
+        """Associa temporariamente (provedor, chave BYOK) em RAM para o processamento de uma nota."""
         clean = (api_key or "").strip()
+        clean_provider = (provider or "").strip().lower() or None
         if clean:
             self._ephemeral_api_keys[note_id] = clean
+            if clean_provider:
+                self._ephemeral_providers[note_id] = clean_provider
+            else:
+                self._ephemeral_providers.pop(note_id, None)
 
     def notify(self) -> None:
         """Acorda o worker imediatamente quando um novo job entra na fila."""
@@ -120,6 +131,7 @@ class BackgroundWorker:
         job_id, note_id = claimed
         self.event_bus.publish("note.processing", {"note_id": note_id})
         api_key_override = self._ephemeral_api_keys.get(note_id)
+        provider_override = self._ephemeral_providers.get(note_id)
 
         try:
             with self.session_factory() as db:
@@ -129,6 +141,7 @@ class BackgroundWorker:
                     ai_provider=self.ai_provider,
                     settings=self.settings,
                     api_key_override=api_key_override,
+                    provider_override=provider_override,
                 )
                 job = db.get(ProcessingJob, job_id)
                 if job is not None:
@@ -138,6 +151,7 @@ class BackgroundWorker:
                     db.commit()
 
             self._ephemeral_api_keys.pop(note_id, None)
+            self._ephemeral_providers.pop(note_id, None)
             self.event_bus.publish(
                 "note.processed",
                 {
@@ -160,6 +174,7 @@ class BackgroundWorker:
 
         except (AiConfigurationError, AiProviderError, Exception) as exc:
             self._ephemeral_api_keys.pop(note_id, None)
+            self._ephemeral_providers.pop(note_id, None)
             logger.warning("Falha ao processar nota %s: %s", note_id, type(exc).__name__)
             self._handle_terminal_failure(job_id, note_id, str(exc))
             return True
@@ -300,7 +315,7 @@ class BackgroundWorker:
             with self.session_factory() as db:
                 cleanup_stale_demo_notes(db, max_age_hours=self.settings.demo_note_ttl_hours)
         self._stop_event.clear()
-        self._task = asyncio.create_task(self._run_loop(), name="mapa-mental-vivo-worker")
+        self._task = asyncio.create_task(self._run_loop(), name="trama-worker")
 
     async def stop(self) -> None:
         self._stop_event.set()

@@ -1,12 +1,16 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Field, FieldLabel } from '@ui-sdk/react/field'
 
-import { apiClient, getStoredByokKey, setStoredByokKey } from '@/api/client'
+import {
+  apiClient,
+  getStoredByokConfig,
+  setStoredByokConfig,
+  type ByokConfig,
+} from '@/api/client'
 import { NoteCapturePanel } from '@/components/capture/NoteCapturePanel'
-import { ConceptChip } from '@/components/common/ConceptChip'
-import { StatusIndicator } from '@/components/common/StatusIndicator'
 import { ConflictsView } from '@/components/conflicts/ConflictsView'
 import { WorkspaceShell, type WorkspaceView } from '@/components/layout/WorkspaceShell'
+import { NotesListView } from '@/components/list/NotesListView'
 import { GlassButton, GlassSlideToConfirm } from '@/components/liquid-glass'
 import {
   createConfirm,
@@ -18,8 +22,10 @@ import {
   GlassDialogFooter,
   GlassDialogTitle,
 } from '@/components/liquid-glass/glass-dialog'
-import { GlassInput } from '@/components/liquid-glass/glass-input'
 import { toast } from '@/components/liquid-glass/glass-toast'
+import { AiProviderDialog, getAiProviderLabel } from '@/components/settings/AiProviderDialog'
+import { GoogleAuthDialog } from '@/components/settings/GoogleAuthDialog'
+import { EmptyWorkspaceChoice } from '@/components/workspace/EmptyWorkspaceChoice'
 
 const KnowledgeGraphCanvas = lazy(() =>
   import('@/components/graph/KnowledgeGraphCanvas').then((m) => ({
@@ -29,6 +35,7 @@ const KnowledgeGraphCanvas = lazy(() =>
 import { NoteInspectorPanel } from '@/components/panels/NoteInspectorPanel'
 import { RagAnswerView } from '@/components/panels/RagAnswerView'
 import {
+  useClearWorkspaceMutation,
   useDeleteConnectionMutation,
   useDeleteNoteMutation,
   useGraphQuery,
@@ -36,45 +43,71 @@ import {
   useResetDemoMutation,
   useUpdateConnectionMutation,
 } from '@/hooks/useGraphData'
+import { useGoogleAuth } from '@/hooks/useGoogleAuth'
 import { useGraphEvents } from '@/hooks/useGraphEvents'
 import { useGraphFilters } from '@/hooks/useGraphFilters'
 import { useTheme } from '@/hooks/useTheme'
 import type {
   ConflictResolution,
   ConnectionRead,
-  NoteDetail,
+  NoteRead,
   SSEEventPayload,
 } from '@/types/api'
 
 type PanelMode =
   | { kind: 'closed' }
-  | { kind: 'inspector'; noteId: string }
+  | { kind: 'inspector'; noteId: string; edit?: boolean }
   | { kind: 'capture' }
   | { kind: 'rag'; question: string }
 
 export function WorkspacePage() {
+  const queryClient = useQueryClient()
   const { theme, toggleTheme } = useTheme()
+  const {
+    googleUser,
+    isFirebaseConfigured,
+    authLoading,
+    isSigningIn,
+    authError,
+    clearAuthError,
+    signInWithGoogle,
+    signOutGoogle,
+  } = useGoogleAuth({
+    onAuthChange: () => {
+      void queryClient.invalidateQueries({ queryKey: ['graph'] })
+      void queryClient.invalidateQueries({ queryKey: ['health'] })
+      void queryClient.invalidateQueries({ queryKey: ['note'] })
+    },
+  })
   const [activeView, setActiveView] = useState<WorkspaceView>('graph')
   const [panel, setPanel] = useState<PanelMode>({ kind: 'closed' })
   const [selectedEdge, setSelectedEdge] = useState<ConnectionRead | null>(null)
   const [highlightedNoteIds, setHighlightedNoteIds] = useState<Set<string>>(() => new Set())
-  const [pendingDeleteNote, setPendingDeleteNote] = useState<NoteDetail | null>(null)
+  const [pendingDeleteNote, setPendingDeleteNote] = useState<Pick<NoteRead, 'id' | 'title'> | null>(
+    null,
+  )
   const [resolvingConflictId, setResolvingConflictId] = useState<string | null>(null)
   const [slowWakeup, setSlowWakeup] = useState(false)
-  const [byokInput, setByokInput] = useState('')
-  const [byokActive, setByokActive] = useState(() => Boolean(getStoredByokKey()))
+  const [byokConfig, setByokConfig] = useState<ByokConfig | null>(() => getStoredByokConfig())
+  const [authDialogReason, setAuthDialogReason] = useState<string | null>(null)
+  const pendingAfterAuthRef = useRef<'open-capture' | 'open-byok-then-capture' | null>(null)
 
-  // Controllers de diálogo (Apple HIG exclusão + SlideToConfirm Demo + BYOK sessionStorage)
+  // Controllers de diálogo (Apple HIG exclusão + Demo + Limpar grafo + Multi-IA + Google + Atalhos)
   const deleteConfirmRef = useRef(createConfirm())
   const demoDialogRef = useRef(createDialogController())
+  const clearDialogRef = useRef(createDialogController())
   const byokDialogRef = useRef(createDialogController())
+  const googleAuthDialogRef = useRef(createDialogController())
+  const shortcutsDialogRef = useRef(createDialogController())
 
-  const healthQuery = useHealthQuery()
-  const graphQuery = useGraphQuery()
+  const ownerUid = googleUser?.uid ?? null
+  const healthQuery = useHealthQuery({ enabled: !authLoading, ownerUid })
+  const graphQuery = useGraphQuery(false, { enabled: !authLoading, ownerUid })
   const deleteNoteMutation = useDeleteNoteMutation()
   const updateConnMutation = useUpdateConnectionMutation()
   const deleteConnMutation = useDeleteConnectionMutation()
   const resetDemoMutation = useResetDemoMutation()
+  const clearWorkspaceMutation = useClearWorkspaceMutation()
 
   const graph = graphQuery.data
   const notes = graph?.nodes ?? []
@@ -97,6 +130,7 @@ export function WorkspacePage() {
     setShowLabels,
     setOnlyContradictions,
     setThemeFilter,
+    resetFilters,
   } = useGraphFilters(notes, edges)
 
   const notesById = useMemo(() => new Map(notes.map((n) => [n.id, n])), [notes])
@@ -183,11 +217,17 @@ export function WorkspacePage() {
 
   const handleSelectNote = useCallback((noteId: string) => {
     setSelectedEdge(null)
-    setPanel({ kind: 'inspector', noteId })
+    setPanel({ kind: 'inspector', noteId, edit: false })
+  }, [])
+
+  const handleEditNote = useCallback((noteId: string) => {
+    setSelectedEdge(null)
+    setActiveView('graph')
+    setPanel({ kind: 'inspector', noteId, edit: true })
   }, [])
 
   const handleRequestDeleteNote = useCallback(
-    async (note: NoteDetail) => {
+    async (note: Pick<NoteRead, 'id' | 'title'>) => {
       setPendingDeleteNote(note)
       const confirmed = await deleteConfirmRef.current()
       if (!confirmed) {
@@ -242,16 +282,31 @@ export function WorkspacePage() {
   )
 
   const handleResolveConflict = useCallback(
-    (connectionId: string, resolution: ConflictResolution) => {
+    (connectionId: string, resolution: ConflictResolution, chosenNoteId?: string) => {
       setResolvingConflictId(connectionId)
       updateConnMutation.mutate(
-        { connectionId, payload: { resolution } },
+        {
+          connectionId,
+          payload: chosenNoteId
+            ? { resolution, chosen_note_id: chosenNoteId }
+            : { resolution },
+        },
         {
           onSuccess: () => {
             const labels: Record<ConflictResolution, string> = {
-              resolved_evolution: 'Convertida em relação de Evolução.',
+              resolved_evolution: chosenNoteId
+                ? 'Caminho escolhido mantido no grafo; a outra opção foi arquivada no histórico.'
+                : 'Convertida em relação de Evolução.',
               resolved_context: 'Marcada como válida em contextos diferentes.',
               dismissed: 'Falso alerta descartado e bloqueado contra recorrência.',
+            }
+            if (chosenNoteId) {
+              setSelectedEdge(null)
+              setPanel((prev) =>
+                prev.kind === 'inspector' && prev.noteId !== chosenNoteId
+                  ? { kind: 'inspector', noteId: chosenNoteId, edit: false }
+                  : prev,
+              )
             }
             toast.success('Contradição resolvida', { description: labels[resolution] })
           },
@@ -273,24 +328,114 @@ export function WorkspacePage() {
     setPanel({ kind: 'closed' })
     setHighlightedNoteIds(new Set())
     setThemeFilter(null)
-    toast.success('Modo Demo restaurado', {
+    toast.success('Modo Demo carregado', {
       description: `${res.notes_created} notas e ${res.contradictions_count} contradições prontas.`,
     })
     window.setTimeout(() => demoDialogRef.current.close(), 600)
   }, [resetDemoMutation, setThemeFilter])
 
+  const handleStartDemoFromEmpty = useCallback(async () => {
+    try {
+      const res = await resetDemoMutation.mutateAsync()
+      setSelectedEdge(null)
+      setPanel({ kind: 'closed' })
+      setHighlightedNoteIds(new Set())
+      setThemeFilter(null)
+      toast.success('Modo Demo gratuito iniciado', {
+        description: `${res.notes_created} notas carregadas (limite gratuito diário ativo).`,
+      })
+    } catch (err) {
+      toast.error('Não foi possível carregar o Modo Demo', {
+        description: err instanceof Error ? err.message : 'Tente novamente.',
+      })
+    }
+  }, [resetDemoMutation, setThemeFilter])
+
+  const handleConfirmClearWorkspace = useCallback(async () => {
+    await clearWorkspaceMutation.mutateAsync()
+    setSelectedEdge(null)
+    setPanel({ kind: 'closed' })
+    setHighlightedNoteIds(new Set())
+    setThemeFilter(null)
+    setActiveView('graph')
+    toast.success('Grafo limpo', {
+      description: 'Comece do zero com sua própria API key ou carregue o Demo quando quiser.',
+    })
+    window.setTimeout(() => clearDialogRef.current.close(), 600)
+  }, [clearWorkspaceMutation, setThemeFilter])
+
+  const requiresGoogleForWrite = !stats.is_demo_active && !googleUser
+
+  const promptGoogleAuth = useCallback(
+    (reason: string, afterAuth: 'open-capture' | 'open-byok-then-capture' | null = null) => {
+      clearAuthError()
+      setAuthDialogReason(reason)
+      pendingAfterAuthRef.current = afterAuth
+      googleAuthDialogRef.current.open()
+    },
+    [clearAuthError],
+  )
+
+  const handleOpenNewNote = useCallback(() => {
+    if (requiresGoogleForWrite) {
+      promptGoogleAuth(
+        'Faça login com sua conta Google para criar e salvar ideias no seu grafo.',
+        'open-capture',
+      )
+      return
+    }
+    setSelectedEdge(null)
+    setHighlightedNoteIds(new Set())
+    setPanel({ kind: 'capture' })
+  }, [requiresGoogleForWrite, promptGoogleAuth])
+
+  const handleStartOwnGraphFromEmpty = useCallback(() => {
+    if (!googleUser) {
+      promptGoogleAuth(
+        'Entre com sua conta Google para criar e salvar seu grafo próprio.',
+        byokConfig ? 'open-capture' : 'open-byok-then-capture',
+      )
+      return
+    }
+    if (!byokConfig) {
+      byokDialogRef.current.open()
+      return
+    }
+    setSelectedEdge(null)
+    setHighlightedNoteIds(new Set())
+    setPanel({ kind: 'capture' })
+  }, [googleUser, byokConfig, promptGoogleAuth])
+
+  const handleDeleteNoteFromCanvas = useCallback(
+    (note: NoteRead) => {
+      void handleRequestDeleteNote(note)
+    },
+    [handleRequestDeleteNote],
+  )
+
+  const handleOpenConflictsFromCanvas = useCallback(() => {
+    setSelectedEdge(null)
+    setActiveView('conflicts')
+  }, [])
+
+  const handleClearThemeFilter = useCallback(() => {
+    setThemeFilter(null)
+  }, [setThemeFilter])
+
   const handleExport = (format: 'json' | 'markdown') => {
-    window.open(apiClient.getExportUrl(format), '_blank', 'noopener,noreferrer')
+    void apiClient.downloadExport(format).catch((err) => {
+      toast.error('Erro ao exportar base', {
+        description: err instanceof Error ? err.message : 'Tente novamente.',
+      })
+    })
   }
 
   const panelTitle =
-    panel.kind === 'inspector'
-      ? 'Inspetor de Nota'
-      : panel.kind === 'capture'
-        ? 'Nova Nota'
-        : panel.kind === 'rag'
-          ? 'Síntese da Memória'
-          : undefined
+    panel.kind === 'capture'
+      ? 'Nova Nota'
+      : panel.kind === 'rag'
+        ? 'Síntese da Memória'
+        : undefined
 
   const inspectedNoteId = panel.kind === 'inspector' ? panel.noteId : null
 
@@ -299,6 +444,7 @@ export function WorkspacePage() {
       return (
         <NoteInspectorPanel
           noteId={panel.noteId}
+          startInEditMode={Boolean(panel.edit)}
           onNavigateToNote={handleSelectNote}
           onSelectTheme={(themeName) => {
             setThemeFilter(themeName)
@@ -306,6 +452,12 @@ export function WorkspacePage() {
           }}
           onRequestDeleteNote={(note) => void handleRequestDeleteNote(note)}
           onOpenConflicts={() => setActiveView('conflicts')}
+          onClose={() => {
+            setPanel({ kind: 'closed' })
+            setHighlightedNoteIds(new Set())
+          }}
+          showViewInGraph={activeView === 'list'}
+          onViewInGraph={() => setActiveView('graph')}
         />
       )
     }
@@ -313,6 +465,13 @@ export function WorkspacePage() {
     if (panel.kind === 'capture') {
       return (
         <NoteCapturePanel
+          requiresAuth={requiresGoogleForWrite}
+          onRequireAuth={() =>
+            promptGoogleAuth(
+              'Faça login com sua conta Google para salvar ideias no seu grafo.',
+              'open-capture',
+            )
+          }
           onCreated={(created) => {
             setActiveView('graph')
             setPanel({ kind: 'inspector', noteId: created.id })
@@ -374,36 +533,23 @@ export function WorkspacePage() {
       )
     }
 
-    // Estado vazio da base (Plano 05 Seção 5)
-    if (!graphQuery.isPending && notes.length === 0) {
+    if (authLoading || graphQuery.isPending) {
+      return null
+    }
+
+    // Estado vazio da base: escolha limpa entre grafo próprio (BYOK + Google) ou Modo Demo gratuito
+    if (notes.length === 0) {
       return (
-        <div className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center">
-          <h1 className="font-display text-title text-foreground">
-            Sua memória viva está vazia
-          </h1>
-          <p className="max-w-md text-body-sm text-muted-foreground">
-            Registre sua primeira ideia sem precisar organizar pastas, ou carregue o Modo Demo com
-            15 notas e 2 contradições reais.
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            <GlassButton
-              size="md"
-              material="tinted"
-              className="bg-brand text-white"
-              onClick={() => setPanel({ kind: 'capture' })}
-            >
-              Criar primeira nota
-            </GlassButton>
-            <GlassButton
-              size="md"
-              material="tinted"
-              className="bg-surface text-foreground"
-              onClick={() => demoDialogRef.current.open()}
-            >
-              Carregar Modo Demo
-            </GlassButton>
-          </div>
-        </div>
+        <EmptyWorkspaceChoice
+          googleUser={googleUser}
+          byokConfig={byokConfig}
+          freeNotesLimit={healthQuery.data?.free_notes_limit ?? 5}
+          freeNotesRemaining={healthQuery.data?.free_notes_remaining ?? 5}
+          freeQueriesLimit={healthQuery.data?.free_queries_limit ?? 10}
+          loadingDemo={resetDemoMutation.isPending}
+          onStartOwnGraph={handleStartOwnGraphFromEmpty}
+          onStartDemo={() => void handleStartDemoFromEmpty()}
+        />
       )
     }
 
@@ -421,54 +567,16 @@ export function WorkspacePage() {
 
     if (activeView === 'list') {
       return (
-        <div className="flex h-full min-w-0 flex-col gap-3 overflow-x-hidden overflow-y-auto p-5 pt-12 2xl:pt-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h1 className="font-display text-title text-foreground">
-              Índice de Notas ({filtered.nodes.length})
-            </h1>
-            {filters.themeFilter && (
-              <button
-                type="button"
-                onClick={() => setThemeFilter(null)}
-                className="press max-w-full truncate rounded-full border border-border bg-surface px-3 py-1 font-mono text-caption text-muted-foreground hover:text-foreground"
-              >
-                Tema: {filters.themeFilter} ×
-              </button>
-            )}
-          </div>
-          <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3">
-            {filtered.nodes.map((note) => (
-              <button
-                key={note.id}
-                type="button"
-                onClick={() => handleSelectNote(note.id)}
-                className="press flex min-w-0 flex-col gap-2 overflow-hidden rounded-2xl border border-border bg-surface/90 p-4 text-left hover:border-border-strong"
-              >
-                <div className="flex min-w-0 items-center justify-between gap-2">
-                  <StatusIndicator status={note.status} />
-                  <span className="shrink-0 font-mono text-micro uppercase text-muted-foreground">
-                    {note.source_type}
-                  </span>
-                </div>
-                <span className="break-words font-medium text-body text-foreground">
-                  {note.title}
-                </span>
-                {note.summary && (
-                  <p className="line-clamp-2 break-words text-body-sm text-muted-foreground">
-                    {note.summary}
-                  </p>
-                )}
-                {note.concepts.length > 0 && (
-                  <div className="mt-auto flex flex-wrap gap-1 pt-1">
-                    {note.concepts.slice(0, 3).map((concept) => (
-                      <ConceptChip key={concept} label={concept} />
-                    ))}
-                  </div>
-                )}
-              </button>
-            ))}
-          </div>
-        </div>
+        <NotesListView
+          notes={filtered.nodes}
+          edges={filtered.edges}
+          conflictedNodeIds={filtered.conflictedNodeIds}
+          theme={theme}
+          selectedNoteId={inspectedNoteId}
+          activeThemeFilter={filters.themeFilter}
+          onClearThemeFilter={handleClearThemeFilter}
+          onSelectNote={handleSelectNote}
+        />
       )
     }
 
@@ -490,20 +598,19 @@ export function WorkspacePage() {
           selectedEdge={selectedEdge}
           filters={filters}
           onSelectNote={handleSelectNote}
+          onEditNote={handleEditNote}
+          onDeleteNote={handleDeleteNoteFromCanvas}
           onSelectEdge={setSelectedEdge}
           onConfirmEdge={handleConfirmEdge}
           onDeleteEdge={handleDeleteEdge}
-          onOpenConflicts={() => {
-            setSelectedEdge(null)
-            setActiveView('conflicts')
-          }}
+          onOpenConflicts={handleOpenConflictsFromCanvas}
           onToggleSourceType={toggleSourceType}
           onToggleConnectionType={toggleConnectionType}
           onChangeColorBy={setColorBy}
           onChangeMinConfidence={setMinConfidence}
           onChangeShowLabels={setShowLabels}
           onChangeOnlyContradictions={setOnlyContradictions}
-          onClearThemeFilter={() => setThemeFilter(null)}
+          onClearThemeFilter={handleClearThemeFilter}
         />
       </Suspense>
     )
@@ -530,26 +637,44 @@ export function WorkspacePage() {
           setThemeFilter(themeName)
           setActiveView('graph')
         }}
+        activeTheme={filters.themeFilter}
+        onClearTheme={() => {
+          setThemeFilter(null)
+          setSelectedEdge(null)
+        }}
         onAskMemory={(question) => {
           setActiveView('graph')
           setPanel({ kind: 'rag', question })
         }}
-        onOpenAskPanel={() => {
+        onOpenNewNote={handleOpenNewNote}
+        onOpenConflicts={() => {
           setSelectedEdge(null)
-          setPanel({ kind: 'rag', question: '' })
+          setActiveView('conflicts')
         }}
-        onOpenNewNote={() => {
-          setSelectedEdge(null)
-          setHighlightedNoteIds(new Set())
-          setPanel({ kind: 'capture' })
+        onResetFilters={() => {
+          resetFilters()
+          toast.info('Filtros do mapa restaurados')
         }}
+        onOpenShortcuts={() => shortcutsDialogRef.current.open()}
         onExport={handleExport}
-        byokActive={byokActive}
-        onOpenByokSettings={() => {
-          setByokInput(getStoredByokKey() ?? '')
-          byokDialogRef.current.open()
+        activeByokProvider={byokConfig?.provider ?? null}
+        onOpenByokSettings={() => byokDialogRef.current.open()}
+        googleUser={googleUser}
+        onOpenGoogleAuth={() => {
+          setAuthDialogReason(null)
+          pendingAfterAuthRef.current = null
+          googleAuthDialogRef.current.open()
         }}
-        onRequestResetDemo={() => demoDialogRef.current.open()}
+        onRequestResetDemo={() => {
+          if (notes.length === 0) {
+            void handleStartDemoFromEmpty()
+          } else {
+            demoDialogRef.current.open()
+          }
+        }}
+        onRequestClearWorkspace={() => clearDialogRef.current.open()}
+        freeNotesLimit={healthQuery.data?.free_notes_limit ?? 5}
+        freeNotesRemaining={healthQuery.data?.free_notes_remaining ?? 5}
         panelTitle={panelTitle}
         panelOpen={panel.kind !== 'closed'}
         onClosePanel={() => {
@@ -578,24 +703,25 @@ export function WorkspacePage() {
         </GlassDialogContent>
       </GlassDialog>
 
-      {/* Diálogo com GlassSlideToConfirm para restaurar Modo Demo sem reset acidental (F16) */}
+      {/* Diálogo com GlassSlideToConfirm para carregar exemplo (Demo) sem sobrescrever por acidente */}
       <GlassDialog controller={demoDialogRef.current}>
         <GlassDialogContent>
-          <GlassDialogTitle>Restaurar Modo Demo</GlassDialogTitle>
+          <GlassDialogTitle>Carregar exemplo (Modo Demo)</GlassDialogTitle>
           <GlassDialogDescription>
-            Substitui a base atual pelo conjunto curado de 15 notas e 2 contradições reais.
+            Substitui a base atual pelo conjunto de exemplo com 15 notas e 2 contradições reais
+            (limite gratuito de inclusões).
           </GlassDialogDescription>
           <div className="my-2">
             <GlassSlideToConfirm
               size="sm"
-              pendingLabel="Restaurando…"
-              successLabel="Restaurado"
+              pendingLabel="Carregando…"
+              successLabel="Carregado"
               errorLabel="Falhou — tente deslizar novamente"
               resetAfter={1200}
               fillClassName="bg-brand text-white"
               onConfirm={handleConfirmDemoReset}
             >
-              Deslize para restaurar Demo
+              Deslize para carregar Demo
             </GlassSlideToConfirm>
           </div>
           <GlassDialogFooter>
@@ -604,64 +730,129 @@ export function WorkspacePage() {
         </GlassDialogContent>
       </GlassDialog>
 
-      {/* Diálogo BYOK — chave própria mantida apenas em sessionStorage (Plano 06 Seção 1) */}
-      <GlassDialog controller={byokDialogRef.current}>
+      {/* Diálogo com GlassSlideToConfirm para limpar completamente o grafo e começar do zero */}
+      <GlassDialog controller={clearDialogRef.current}>
         <GlassDialogContent>
-          <GlassDialogTitle>Chave própria do Gemini (BYOK)</GlassDialogTitle>
+          <GlassDialogTitle>Limpar grafo e começar do zero</GlassDialogTitle>
           <GlassDialogDescription>
-            Opcional: use sua chave gratuita do Google AI Studio para testar sem o limite diário do
-            demo. Ela fica apenas na aba atual (sessionStorage) e nunca é salva no banco.
+            Remove todas as notas e conexões atuais para iniciar um grafo em branco.
           </GlassDialogDescription>
-          <div className="my-2 min-w-0">
-            <Field name="byok_api_key" className="flex min-w-0 w-full flex-col gap-1.5">
-              <FieldLabel className="text-body-sm font-medium text-foreground">
-                GEMINI_API_KEY
-              </FieldLabel>
-              <GlassInput
-                type="password"
-                size="md"
-                material="tinted"
-                className="!w-full max-w-full bg-muted"
-                placeholder="AIza…"
-                value={byokInput}
-                onValueChange={setByokInput}
-                clearLabel="Limpar chave"
-                autoComplete="off"
-              />
-            </Field>
+          <div className="my-2">
+            <GlassSlideToConfirm
+              size="sm"
+              pendingLabel="Limpando…"
+              successLabel="Grafo limpo"
+              errorLabel="Falhou — tente deslizar novamente"
+              resetAfter={1200}
+              fillClassName="bg-red-600 text-white"
+              onConfirm={handleConfirmClearWorkspace}
+            >
+              Deslize para limpar o grafo
+            </GlassSlideToConfirm>
           </div>
           <GlassDialogFooter>
             <GlassDialogClose>Cancelar</GlassDialogClose>
-            {byokActive && (
-              <GlassDialogClose
-                variant="destructive"
-                onClick={() => {
-                  setStoredByokKey(null)
-                  setByokInput('')
-                  setByokActive(false)
-                  toast.info('Chave própria removida', {
-                    description: 'Voltando a usar a cota de demonstração do servidor.',
-                  })
-                }}
-              >
-                Remover chave
-              </GlassDialogClose>
-            )}
-            <GlassDialogClose
-              variant="solid"
-              onClick={() => {
-                const cleaned = byokInput.trim()
-                setStoredByokKey(cleaned || null)
-                setByokActive(Boolean(cleaned))
-                toast.success(
-                  cleaned
-                    ? 'Chave própria ativa nesta sessão'
-                    : 'Usando chave de demonstração do servidor',
-                )
-              }}
-            >
-              Salvar na sessão
-            </GlassDialogClose>
+          </GlassDialogFooter>
+        </GlassDialogContent>
+      </GlassDialog>
+
+      {/* Diálogo de login com conta Google (Firebase Auth) */}
+      <GoogleAuthDialog
+        controller={googleAuthDialogRef.current}
+        user={googleUser}
+        reason={authDialogReason}
+        isConfigured={isFirebaseConfigured}
+        isSigningIn={isSigningIn}
+        authError={authError}
+        onSignIn={async () => {
+          const signedIn = await signInWithGoogle()
+          if (!signedIn) return
+          googleAuthDialogRef.current.close()
+          toast.success('Conta Google conectada', {
+            description: 'Suas ideias e seu grafo agora ficam salvos na sua conta.',
+          })
+          const next = pendingAfterAuthRef.current
+          pendingAfterAuthRef.current = null
+          setAuthDialogReason(null)
+          if (next === 'open-byok-then-capture') {
+            window.setTimeout(() => byokDialogRef.current.open(), 180)
+          } else if (next === 'open-capture') {
+            setSelectedEdge(null)
+            setHighlightedNoteIds(new Set())
+            setPanel({ kind: 'capture' })
+          }
+        }}
+        onSignOut={async () => {
+          await signOutGoogle()
+          setSelectedEdge(null)
+          setPanel({ kind: 'closed' })
+          setHighlightedNoteIds(new Set())
+          toast.info('Você saiu da conta Google', {
+            description: 'Faça login novamente quando quiser salvar alterações no seu grafo.',
+          })
+        }}
+      />
+
+      {/* Diálogo estilizado Multi-IA (Gemini, ChatGPT, Claude, DeepSeek) — salvo só em sessionStorage */}
+      <AiProviderDialog
+        controller={byokDialogRef.current}
+        activeConfig={byokConfig}
+        onSave={(nextConfig) => {
+          setStoredByokConfig(nextConfig)
+          setByokConfig(nextConfig)
+          toast.success(`${getAiProviderLabel(nextConfig.provider)} conectado nesta sessão`, {
+            description: 'As próximas análises e consultas usarão sua chave.',
+          })
+          if (notes.length === 0 && googleUser) {
+            setSelectedEdge(null)
+            setHighlightedNoteIds(new Set())
+            setPanel({ kind: 'capture' })
+          }
+        }}
+        onDisconnect={() => {
+          setStoredByokConfig(null)
+          setByokConfig(null)
+          toast.info('Provedor desconectado', {
+            description: 'Voltando a usar a cota de demonstração do servidor.',
+          })
+        }}
+      />
+
+      {/* Diálogo rápido de atalhos e gestos do Trama */}
+      <GlassDialog controller={shortcutsDialogRef.current}>
+        <GlassDialogContent>
+          <GlassDialogTitle>Atalhos e gestos</GlassDialogTitle>
+          <GlassDialogDescription>
+            Comandos rápidos para navegar, organizar e consultar sua memória.
+          </GlassDialogDescription>
+          <div className="my-2 flex flex-col gap-2 text-body-sm">
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-muted/40 px-3 py-2">
+              <span className="text-foreground">Buscar ou perguntar à memória</span>
+              <kbd className="rounded-md border border-border-strong bg-surface px-2 py-0.5 font-mono text-caption text-muted-foreground">
+                Ctrl / ⌘ K
+              </kbd>
+            </div>
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-muted/40 px-3 py-2">
+              <span className="text-foreground">Fechar painel ou menu aberto</span>
+              <kbd className="rounded-md border border-border-strong bg-surface px-2 py-0.5 font-mono text-caption text-muted-foreground">
+                Esc
+              </kbd>
+            </div>
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-muted/40 px-3 py-2">
+              <span className="text-foreground">Mover ilha inteira</span>
+              <span className="font-mono text-caption text-muted-foreground">Arrastar ilha</span>
+            </div>
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-muted/40 px-3 py-2">
+              <span className="text-foreground">Reorganizar card na ilha</span>
+              <span className="font-mono text-caption text-muted-foreground">Arrastar card</span>
+            </div>
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-muted/40 px-3 py-2">
+              <span className="text-foreground">Zoom semântico (detalhes)</span>
+              <span className="font-mono text-caption text-muted-foreground">Scroll / + −</span>
+            </div>
+          </div>
+          <GlassDialogFooter>
+            <GlassDialogClose variant="solid">Entendi</GlassDialogClose>
           </GlassDialogFooter>
         </GlassDialogContent>
       </GlassDialog>

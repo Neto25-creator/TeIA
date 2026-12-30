@@ -16,6 +16,14 @@ export type ConnectionStatus =
 
 export type ConflictResolution = 'resolved_evolution' | 'resolved_context' | 'dismissed'
 
+export interface DecisionRecord {
+  discarded_note_id: string
+  discarded_title: string
+  discarded_summary: string | null
+  justification: string
+  decided_at: string
+}
+
 export interface NoteRead {
   id: string
   title: string
@@ -29,6 +37,8 @@ export interface NoteRead {
   status: NoteStatus
   error_message: string | null
   is_demo: boolean
+  archived?: boolean
+  decisions?: DecisionRecord[]
   created_at: string
   updated_at: string
 }
@@ -83,6 +93,22 @@ export interface ConnectionRead {
 export interface ConnectionUpdatePayload {
   confirm?: boolean
   resolution?: ConflictResolution
+  chosen_note_id?: string
+}
+
+export interface SupportingNoteRef {
+  id: string
+  title: string
+  primary_theme: string | null
+}
+
+export interface ConflictAdviceResponse {
+  connection_id: string
+  recommended_option: 'A' | 'B' | 'both'
+  recommended_note_id: string | null
+  reasoning: string
+  tradeoffs: string
+  supporting_notes: SupportingNoteRef[]
 }
 
 export interface ThemeCluster {
@@ -146,6 +172,10 @@ export interface HealthResponse {
   notes_count: number
   open_conflicts: number
   demo_active: boolean
+  free_notes_limit?: number
+  free_notes_remaining?: number
+  free_queries_limit?: number
+  free_queries_remaining?: number
 }
 
 export interface DemoResetResponse {
@@ -153,6 +183,11 @@ export interface DemoResetResponse {
   notes_created: number
   connections_created: number
   contradictions_count: number
+}
+
+export interface WorkspaceClearResponse {
+  status: 'cleared'
+  notes_deleted: number
 }
 
 export type SSEEventType =
@@ -163,6 +198,7 @@ export type SSEEventType =
   | 'note.failed'
   | 'worker.paused'
   | 'demo.reset'
+  | 'workspace.cleared'
 
 export interface SSEEventPayload {
   type: SSEEventType

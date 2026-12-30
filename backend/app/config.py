@@ -1,32 +1,59 @@
 """Configurações centrais validadas via Pydantic Settings."""
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+_BACKEND_DIR = Path(__file__).resolve().parents[1]
+_REPO_ROOT = _BACKEND_DIR.parent
+
+
+def normalize_sqlalchemy_url(url: str) -> str:
+    """Converte URLs PostgreSQL padrão (Neon/Render) para o driver psycopg v3."""
+    clean = url.strip()
+    if clean.startswith("postgres://"):
+        return "postgresql+psycopg://" + clean[len("postgres://") :]
+    if clean.startswith("postgresql://"):
+        return "postgresql+psycopg://" + clean[len("postgresql://") :]
+    return clean
+
 
 class Settings(BaseSettings):
-    """Configurações da aplicação carregadas do ambiente / .env."""
+    """Configurações da aplicação carregadas do ambiente / .env / .env.local."""
 
     model_config = SettingsConfigDict(
-        env_file=(".env", "../.env"),
+        env_file=(
+            _REPO_ROOT / ".env.local",
+            _REPO_ROOT / ".env",
+            _BACKEND_DIR / ".env",
+        ),
         env_file_encoding="utf-8",
         extra="ignore",
     )
 
-    app_name: str = "Mapa Mental Vivo API"
+    app_name: str = "Trama API"
     app_version: str = "0.1.0"
     app_env: str = Field(default="development")
 
     database_url: str = Field(default="sqlite:///./data.db")
+    database_url_unpooled: str = Field(default="")
     frontend_url: str = Field(default="http://localhost:5173")
-    auto_seed_demo: bool = Field(default=True)
+    auto_seed_demo: bool = Field(default=False)
 
-    # Configurações Gemini (utilizadas a partir do Marco 2; mantidas em env sem segredos no código)
+    # Autenticação via Firebase Auth (apenas o Project ID público; sem JSON de chave privada)
+    firebase_project_id: str = Field(default="")
+    require_auth_outside_demo: bool = Field(default=True)
+
+    # Configurações de provedores de IA (chaves sempre via env ou BYOK efêmero em RAM)
     gemini_api_key: str = Field(default="")
     gemini_embedding_model: str = Field(default="gemini-embedding-001")
     gemini_generation_model: str = Field(default="gemini-3.5-flash-lite")
+    openai_generation_model: str = Field(default="gpt-4o-mini")
+    openai_embedding_model: str = Field(default="text-embedding-3-small")
+    claude_generation_model: str = Field(default="claude-3-5-haiku-latest")
+    deepseek_generation_model: str = Field(default="deepseek-chat")
 
     # Limites de validação e extração segura de links (Plano 06)
     link_timeout_seconds: float = Field(default=8.0, gt=0)
@@ -48,6 +75,16 @@ class Settings(BaseSettings):
     worker_min_call_interval_seconds: float = Field(default=2.0, ge=0)
     worker_max_attempts: int = Field(default=3, ge=1)
     sse_heartbeat_seconds: float = Field(default=15.0, gt=0)
+
+    @property
+    def sqlalchemy_database_url(self) -> str:
+        return normalize_sqlalchemy_url(self.database_url)
+
+    @property
+    def alembic_database_url(self) -> str:
+        if not self.database_url.startswith("sqlite") and self.database_url_unpooled.strip():
+            return normalize_sqlalchemy_url(self.database_url_unpooled)
+        return self.sqlalchemy_database_url
 
     @property
     def cors_origins(self) -> list[str]:

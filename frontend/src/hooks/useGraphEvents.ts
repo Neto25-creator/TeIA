@@ -11,6 +11,7 @@ const GRAPH_INVALIDATING_EVENTS: SSEEventType[] = [
   'note.failed',
   'worker.paused',
   'demo.reset',
+  'workspace.cleared',
 ]
 
 export function useGraphEvents(

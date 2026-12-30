@@ -1,1 +1,1 @@
-"""Pacote principal do backend do Mapa Mental Vivo."""
+"""Pacote principal do backend do Trama."""
